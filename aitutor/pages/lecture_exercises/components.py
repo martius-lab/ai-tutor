@@ -64,8 +64,12 @@ def render_exercise_card(exercise_with_res: ExerciseWithResult) -> rx.Component:
                             rx.text(LanguageState.deadline, weight="bold", size="2"),
                             rx.text(
                                 rx.moment(
+                                    # Need to explicitly convert to datetime as
+                                    # otherwise some type check complains about
+                                    # potential None.
                                     date=exercise.deadline.to(datetime),  # type: ignore[union-attr]
                                     format=gv.MOMENT_DEADLINE_FORMAT,
+                                    tz=gv.TIME_ZONE,
                                 ),
                                 size="2",
                             ),
