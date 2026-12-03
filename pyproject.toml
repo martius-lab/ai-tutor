@@ -46,6 +46,11 @@ lsp = [
 include = ["aitutor*"]
 exclude = ["assets"]
 
+[tool.uv]
+# Do not depend on packages that are newer than the specified period.  This gives some
+# time for compromised releases being detected before we depend on them.
+exclude-newer = "3d"
+
 
 [tool.ruff]
 lint.extend-select = [
