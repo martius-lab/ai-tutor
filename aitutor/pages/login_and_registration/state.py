@@ -393,8 +393,6 @@ class MyRegisterState(reflex_local_auth.RegistrationState):
         self.registration_code = ""
         self.welcome_email_failed = False
         self.registration_in_progress = False
-        self.needs_registration_code = False
-        self.allowed_email_domains = ""
 
     # This event handler must be named something besides `handle_registration`!!!
     @rx.event
