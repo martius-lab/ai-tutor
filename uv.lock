@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
 
 [options]
@@ -19,7 +19,6 @@ dependencies = [
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
     { name = "pyparsing" },
-    { name = "pytest" },
     { name = "reflex", extra = ["db"] },
     { name = "reflex-local-auth" },
 ]
@@ -50,7 +49,6 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic-settings" },
     { name = "pyparsing", specifier = ">=3.2.3" },
-    { name = "pytest" },
     { name = "reflex", extras = ["db"] },
     { name = "reflex-local-auth", specifier = ">=0.4.0" },
 ]
