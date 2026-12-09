@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
+from aitutor.beta_ai import simulation as sim
 from aitutor.beta_ai.diagnosis import DiagnosisResponse
 from aitutor.beta_ai.tutor_turn import TutorTurnResponse
 from aitutor.models import (
@@ -16,7 +17,6 @@ from aitutor.models import (
     BetaExercise,
     BetaStudentConceptState,
 )
-from scripts import simulate_beta_ai_exercise as sim
 
 
 def bundle(concept_id=10):

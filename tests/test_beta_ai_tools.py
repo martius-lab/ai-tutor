@@ -2,12 +2,12 @@
 
 import json
 
+from aitutor.beta_ai.simulation import SimulationState, format_tutor_message
+from aitutor.beta_ai.simulation_evaluation import analyze_simulation, render_report
 from aitutor.beta_ai.tutor_turn import TutorTurnResponse
 from aitutor.pages.beta_ai_diagnosis_lab.components import (
     beta_ai_diagnosis_lab_content,
 )
-from scripts.evaluate_beta_ai_thresholds import analyze_simulation, render_report
-from scripts.simulate_beta_ai_exercise import SimulationState, format_tutor_message
 
 
 def test_simulation_defaults_and_tutor_format_are_unchanged():
