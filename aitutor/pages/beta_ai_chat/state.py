@@ -922,8 +922,6 @@ class BetaAIChatState(SessionState):
             student_concept_state = session.exec(
                 select(BetaStudentConceptState).where(
                     BetaStudentConceptState.userinfo_id == self._current_userinfo_id,
-                    BetaStudentConceptState.beta_exercise_id
-                    == self._current_beta_exercise_id,
                     BetaStudentConceptState.beta_concept_id == persisted_concept.id,
                 )
             ).one_or_none()
@@ -1077,8 +1075,6 @@ class BetaAIChatState(SessionState):
                     select(BetaStudentConceptState).where(
                         BetaStudentConceptState.userinfo_id
                         == self._current_userinfo_id,
-                        BetaStudentConceptState.beta_exercise_id
-                        == self._current_beta_exercise_id,
                         BetaStudentConceptState.beta_concept_id == concept.id,
                     )
                 ).one_or_none()
@@ -1354,8 +1350,6 @@ class BetaAIChatState(SessionState):
             student_state = session.exec(
                 select(BetaStudentConceptState).where(
                     BetaStudentConceptState.userinfo_id == self._current_userinfo_id,
-                    BetaStudentConceptState.beta_exercise_id
-                    == self._current_beta_exercise_id,
                     BetaStudentConceptState.beta_concept_id
                     == self._selected_concept_id,
                 )
@@ -1420,8 +1414,6 @@ class BetaAIChatState(SessionState):
             student_state = session.exec(
                 select(BetaStudentConceptState).where(
                     BetaStudentConceptState.userinfo_id == self._current_userinfo_id,
-                    BetaStudentConceptState.beta_exercise_id
-                    == self._current_beta_exercise_id,
                     BetaStudentConceptState.beta_concept_id
                     == self._selected_concept_id,
                 )
