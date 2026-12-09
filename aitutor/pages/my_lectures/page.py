@@ -12,9 +12,10 @@ from aitutor.pages.navbar import with_navbar
 @with_navbar(routes.LECTURES)
 def my_lectures_page() -> rx.Component:
     """Show the lectures visible to the current user."""
-    return rx.center(
+    return rx.container(
         my_lectures_content(),
         margin_top="2em",
         margin_bottom="2em",
+        align_items="center",
         width="100%",
     )

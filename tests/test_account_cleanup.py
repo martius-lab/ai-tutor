@@ -7,7 +7,10 @@ from reflex_local_auth.user import LocalUser
 from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from aitutor.account_cleanup import delete_unverified_accounts, purge_expired_tokens
+from aitutor.account_cleanup import (
+    delete_unverified_accounts,
+    purge_expired_tokens,
+)
 from aitutor.global_vars import (
     TIME_ZONE,
     UNVERIFIED_ACCOUNT_RETENTION,
@@ -18,7 +21,6 @@ from aitutor.models import (
     LectureRole,
     LinkUserLecture,
     UserInfo,
-    UserRole,
     VerificationPurpose,
     VerificationToken,
 )
@@ -55,7 +57,6 @@ def make_user(session, username, *, verified, created_at):
         UserInfo(
             user_id=local_user.id,
             email=f"{username}@example.com",
-            role=UserRole.STUDENT,
             verified=verified,
             created_at=created_at,
         )

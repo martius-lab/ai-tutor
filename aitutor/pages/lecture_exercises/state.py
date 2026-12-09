@@ -6,15 +6,21 @@ from zoneinfo import ZoneInfo
 
 import reflex as rx
 from sqlalchemy.orm import selectinload
-from sqlmodel import and_, func, or_, select
+from sqlmodel import and_, func, select
 
-import aitutor.global_vars as gv
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
 from aitutor.global_vars import TIME_FORMAT, TIME_ZONE
 from aitutor.models import Exercise, ExerciseResult, Lecture, LectureRole, Tag
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.search.query import (
+    SearchFields,
+    any_contains,
+    any_of,
+    contains,
+)
+from aitutor.search.state import SearchKey, SearchMixin
+from aitutor.utilities.helper_functions import to_tz_aware
 from aitutor.utilities.lecture_permissions import (
     get_user_lecture_role,
     user_may_view_lecture,
@@ -23,7 +29,7 @@ from aitutor.utilities.lecture_permissions import (
 ExerciseWithResult = tuple[Exercise, ExerciseResult | None]
 
 
-class LectureExercisesState(FilterMixin, SessionState):
+class LectureExercisesState(SearchMixin, SessionState):
     """State for managing exercises belonging to one lecture."""
 
     _lecture_id: int
@@ -35,12 +41,19 @@ class LectureExercisesState(FilterMixin, SessionState):
     show_submitted_exercises: bool = True
     show_closed_exercises: bool = True
 
-    # valid search keys. overrides the var from FilterMixin
-    search_keys: list[str] = [
-        gv.SEARCH_EXERCISE_TITLE_KEY,
-        gv.SEARCH_EXERCISE_DESCRIPTION_KEY,
-        gv.SEARCH_TAG_KEY,
-    ]
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        title = contains(Exercise.title)
+        description = contains(Exercise.description)
+        tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.TITLE: title,
+            SearchKey.DESCRIPTION: description,
+            SearchKey.TAG: tag,
+            SearchKey.FREE_TEXT: any_of(title, description, tag),
+        }
 
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
@@ -128,7 +141,7 @@ class LectureExercisesState(FilterMixin, SessionState):
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
     def load_filtered_data(self):
-        """implements the abstract method from FilterMixin"""
+        """implements the abstract method from SearchMixin"""
         self.load_exercises()
 
     @rx.event
@@ -136,7 +149,7 @@ class LectureExercisesState(FilterMixin, SessionState):
         """get the datetime time left for every exercise"""
         for exercise, _ in self.exercises_with_result:
             if exercise.deadline:
-                deadline = exercise.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
+                deadline = to_tz_aware(exercise.deadline)
                 time_left = deadline - datetime.now(ZoneInfo(TIME_ZONE))
                 if time_left.total_seconds() <= 0:
                     self.time_left_strings[exercise.id] = ""  # type: ignore
@@ -185,34 +198,7 @@ class LectureExercisesState(FilterMixin, SessionState):
             if not show_hidden:
                 stmt = stmt.where(Exercise.is_hidden == False)  # noqa: E712
 
-            # filtering logic
-            if self.search_values:
-                search_conditions = []
-                for key, value in self.search_values:
-                    match key:
-                        case gv.SEARCH_EXERCISE_TITLE_KEY:
-                            search_conditions.append(
-                                Exercise.title.ilike(f"%{value}%")  # type: ignore
-                            )
-                        case gv.SEARCH_EXERCISE_DESCRIPTION_KEY:
-                            search_conditions.append(
-                                Exercise.description.ilike(f"%{value}%")  # type: ignore
-                            )
-                        case gv.SEARCH_TAG_KEY:
-                            search_conditions.append(
-                                Exercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                            )
-                        case _:
-                            # Default search across title, description and tags
-                            search_conditions.append(
-                                or_(
-                                    Exercise.title.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.description.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                                )
-                            )
-                # Apply all conditions with AND
-                stmt = stmt.where(and_(*search_conditions))
+            stmt = stmt.where(self._search_condition())
 
             # fill self.exercises_with_result
             exercises_with_result = session.exec(
