@@ -232,3 +232,22 @@ def test_only_intended_chat_methods_are_callable_from_the_browser():
         "submit_beta_conversation",
         "submit_report",
     }
+
+
+def test_missing_concept_state_is_logged(monkeypatch, caplog):
+    session = Mock()
+    session.exec.return_value.one_or_none.return_value = None
+
+    @contextmanager
+    def session_context():
+        yield session
+
+    monkeypatch.setattr(chat.rx, "session", session_context)
+    state = SimpleNamespace(
+        current_userinfo_id=1, current_beta_exercise_id=2, selected_concept_id=3
+    )
+
+    chat.BetaAIChatState._save_last_policy_action_to_student_state(state, "probe")
+
+    assert "No Level AI concept state" in caplog.text
+    assert session.commit.call_count == 0

@@ -1,5 +1,6 @@
 """State for the Beta AI chat page."""
 
+import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -62,6 +63,8 @@ from aitutor.utilities.lecture_permissions import (
     user_may_view_lecture,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def beta_exercise_is_accessible(
     exercise: BetaExercise,
@@ -74,6 +77,11 @@ def beta_exercise_is_accessible(
         or (lecture_role is not None and lecture_role >= LectureRole.TUTOR)
         or (not exercise.is_hidden and exercise.is_started)
     )
+
+
+def tokens_used_from_exception(exc: Exception) -> int:
+    """Return OpenAI usage attached to an exception, if available."""
+    return exc.tokens_used if isinstance(exc, OpenAIUsageError) else 0
 
 
 class BetaAIChatState(SessionState):
@@ -720,11 +728,6 @@ class BetaAIChatState(SessionState):
         self.current_question_level = "basic_understanding"
         self.current_focus_core_point_id = None
 
-    @staticmethod
-    def tokens_used_from_exception(exc: Exception) -> int:
-        """Return OpenAI usage attached to an exception, if available."""
-        return exc.tokens_used if isinstance(exc, OpenAIUsageError) else 0
-
     async def _generate_concept_intro_turn(
         self,
         *,
@@ -785,8 +788,8 @@ class BetaAIChatState(SessionState):
         else:
             fallback_level = "apply_or_compare"
 
-        self.current_question_level = fallback_level
         self.current_question = self._fallback_question_for_level(fallback_level)
+        self.current_question_level = fallback_level
         self.current_focus_core_point_id = (
             self.core_points[0].id
             if self.core_points and self.core_points[0].id
@@ -1236,8 +1239,6 @@ class BetaAIChatState(SessionState):
                 created_at=now,
             )
             session.add(trace_log)
-            session.flush()
-
             session.commit()
             return trace_log.id, next_turn_index
 
@@ -1342,6 +1343,17 @@ class BetaAIChatState(SessionState):
                 )
             ).one_or_none()
             if student_state is None:
+                # The diagnosis step creates this state before a policy is chosen, so
+                # it is only missing if it was deleted in the meantime, e.g. together
+                # with its concept or exercise.
+                logger.error(
+                    "No Level AI concept state for userinfo %s, exercise %s, "
+                    "concept %s; policy action %r not saved.",
+                    self.current_userinfo_id,
+                    self.current_beta_exercise_id,
+                    self.selected_concept_id,
+                    policy_action,
+                )
                 return
             student_state.last_policy_action = policy_action
             student_state.updated_at = now
@@ -1426,7 +1438,7 @@ class BetaAIChatState(SessionState):
         except Exception as exc:
             async with self:
                 self._save_conversation_to_db(
-                    tokens_to_add=self.tokens_used_from_exception(exc)
+                    tokens_to_add=tokens_used_from_exception(exc)
                 )
                 self._finish_with_processing_error()
             yield rx.toast.error(
@@ -1700,7 +1712,7 @@ class BetaAIChatState(SessionState):
                 except Exception as exc:
                     async with self:
                         self._save_conversation_to_db(
-                            tokens_to_add=self.tokens_used_from_exception(exc)
+                            tokens_to_add=tokens_used_from_exception(exc)
                         )
                     tutor_turn = safe_fallback_tutor_turn(
                         diagnosis=cumulative_diagnosis,
@@ -1710,7 +1722,7 @@ class BetaAIChatState(SessionState):
         except Exception as exc:
             async with self:
                 self._save_conversation_to_db(
-                    tokens_to_add=self.tokens_used_from_exception(exc)
+                    tokens_to_add=tokens_used_from_exception(exc)
                 )
             tutor_turn = safe_fallback_tutor_turn(
                 diagnosis=cumulative_diagnosis,
