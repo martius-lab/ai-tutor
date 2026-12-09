@@ -25,7 +25,7 @@ from aitutor.utilities.helper_functions import deadline_sort_key
 
 @dataclass
 class HomeExerciseCard:
-    """Common home card data for Alpha Tutor and Beta AI exercises."""
+    """Common home card data for Classic AI and Beta AI exercises."""
 
     title: str
     deadline: datetime | None
@@ -37,14 +37,14 @@ class HomeExerciseCard:
 LectureExerciseGroup = tuple[Lecture, list[HomeExerciseCard]]
 
 
-def build_home_exercises_statement(
+def build_home_classic_exercises_statement(
     *,
     userinfo_id: int,
     user_id: int,
     is_global_admin: bool,
     now: datetime,
 ):
-    """Build the query for exercises visible on the global home page."""
+    """Build the query for Classic AI exercises visible on the global home page."""
     stmt = (
         select(Exercise, ExerciseResult, Lecture)
         .join(Lecture, Exercise.lecture_id == Lecture.id)  # type: ignore[arg-type]
@@ -140,13 +140,13 @@ class HomeState(SessionState):
         assert self.authenticated_user.id is not None
         now = datetime.now(ZoneInfo(TIME_ZONE))
         with rx.session() as session:
-            stmt = build_home_exercises_statement(
+            classic_stmt = build_home_classic_exercises_statement(
                 userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
                 user_id=self.authenticated_user.id,
                 is_global_admin=self.is_global_admin,
                 now=now,
             )
-            rows = session.exec(stmt).all()
+            classic_rows = session.exec(classic_stmt).all()
 
             beta_stmt = build_home_beta_exercises_statement(
                 userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
@@ -167,7 +167,7 @@ class HomeState(SessionState):
                     ),
                     lecture,
                 )
-                for exercise, result, lecture in rows
+                for exercise, result, lecture in classic_rows
                 if exercise.is_started
             ]
             started_rows.extend(

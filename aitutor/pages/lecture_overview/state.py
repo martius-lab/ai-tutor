@@ -147,13 +147,13 @@ class LectureOverviewState(SessionState):
             ExerciseResult | BetaExerciseResult | None,
         ]
     ]:
-        """Iterate over Alpha Tutor and Beta AI exercises uniformly."""
+        """Iterate over Classic AI and Beta AI exercises uniformly."""
         yield from self.exercises_with_result
         yield from self.beta_exercises_with_result
 
     @rx.var
     def exercises_num(self) -> int:
-        """Total number of Alpha Tutor and Beta AI exercises."""
+        """Total number of Classic AI and Beta AI exercises."""
         return len(self.exercises_with_result) + len(self.beta_exercises_with_result)
 
     @rx.var

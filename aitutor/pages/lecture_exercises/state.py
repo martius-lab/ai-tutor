@@ -33,7 +33,7 @@ from aitutor.utilities.lecture_permissions import (
 
 @dataclass
 class ExerciseCard:
-    """Common card data for Alpha Tutor and Beta AI exercises."""
+    """Common card data for Classic AI and Beta AI exercises."""
 
     id: int
     title: str
@@ -168,7 +168,7 @@ class LectureExercisesState(FilterMixin, SessionState):
             return
 
         with rx.session() as session:
-            cards = self._load_alpha_exercise_cards(
+            cards = self._load_classic_exercise_cards(
                 session
             ) + self._load_beta_exercise_cards(session)
 
@@ -176,8 +176,8 @@ class LectureExercisesState(FilterMixin, SessionState):
         self._fill_exercise_groups()
         self.update_time_left_strings()
 
-    def _load_alpha_exercise_cards(self, session: Session) -> list[ExerciseCard]:
-        """Load Alpha Tutor exercises as common card data."""
+    def _load_classic_exercise_cards(self, session: Session) -> list[ExerciseCard]:
+        """Load Classic AI exercises as common card data."""
         user = self.authenticated_user
         if self._lecture_id is None or user is None or user.id is None:
             return []
@@ -236,20 +236,20 @@ class LectureExercisesState(FilterMixin, SessionState):
             # Apply all conditions with AND
             stmt = stmt.where(and_(*search_conditions))
 
-        # Load Alpha Tutor exercises.
+        # Load Classic AI exercises.
         exercises_with_result = session.exec(
             stmt.order_by(func.lower(Exercise.title))
         ).all()
         return [
-            self._alpha_exercise_card(exercise, result)
+            self._classic_exercise_card(exercise, result)
             for exercise, result in exercises_with_result
             if show_hidden_exercises or exercise.is_started
         ]
 
-    def _alpha_exercise_card(
+    def _classic_exercise_card(
         self, exercise: Exercise, result: ExerciseResult | None
     ) -> ExerciseCard:
-        """Convert an Alpha Tutor exercise to common card data."""
+        """Convert an Classic AI exercise to common card data."""
         assert exercise.id is not None
         return ExerciseCard(
             id=exercise.id,
