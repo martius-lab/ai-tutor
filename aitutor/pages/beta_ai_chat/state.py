@@ -131,8 +131,8 @@ class BetaAIChatState(SessionState):
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
     def set_student_message(self, value: str):
-        """Set the current student draft message."""
-        self.student_message = value
+        """Set the student draft message and enforce the chat message length limit."""
+        self.student_message = value[: gv.CHAT_MESSAGE_MAX_LEN]
 
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)

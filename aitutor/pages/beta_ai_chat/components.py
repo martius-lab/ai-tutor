@@ -256,6 +256,7 @@ def message_input() -> rx.Component:
             placeholder=LS.your_answer,
             value=BetaAIChatState.student_message,
             on_change=BetaAIChatState.set_student_message,
+            max_length=gv.CHAT_MESSAGE_MAX_LEN,
             required=True,
             width="100%",
             max_height="40vh",

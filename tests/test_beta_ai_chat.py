@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import aitutor.global_vars as gv
 from aitutor.auth.state import SessionState
 from aitutor.beta_ai.diagnosis import DiagnosisResponse
 from aitutor.beta_ai.tutor_turn import TutorTurnResponse
@@ -52,6 +53,13 @@ def test_submission_rechecks_deadline(monkeypatch, overdue):
     assert state.is_overdue is overdue
     assert state.conversation_is_submitted is not overdue
     assert session.commit.call_count == (0 if overdue else 1)
+
+
+def test_student_message_is_limited_like_the_classic_chat():
+    state = SimpleNamespace(student_message="")
+    set_message = inspect.unwrap(chat.BetaAIChatState.set_student_message.fn)
+    set_message(state, "x" * (gv.CHAT_MESSAGE_MAX_LEN + 10))
+    assert len(state.student_message) == gv.CHAT_MESSAGE_MAX_LEN
 
 
 def test_submission_does_not_run_during_diagnosis():
