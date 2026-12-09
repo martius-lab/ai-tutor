@@ -1139,8 +1139,6 @@ def main() -> int:
     """Run the CLI with actionable errors and no database mutations."""
     args = parse_args()
     if args.db_url:
-        # Reflex reads its config on first use, so this also applies to the shared
-        # Level AI helpers.
         os.environ["REFLEX_DB_URL"] = args.db_url
     try:
         with rx.session() as session:
