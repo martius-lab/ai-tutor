@@ -18,7 +18,10 @@ from aitutor.models import (
 )
 from aitutor.pages.beta_ai_finished_view import state as finished
 from aitutor.pages.beta_ai_finished_view_tutor import state as tutor_finished
-from aitutor.pages.beta_ai_finished_view_tutor.evaluations import evaluated_messages
+from aitutor.pages.beta_ai_finished_view_tutor.evaluations import (
+    EvaluationBadge,
+    evaluated_messages,
+)
 from aitutor.pages.beta_ai_trace_logs import state as trace_state
 from aitutor.pages.beta_ai_trace_logs.state import BetaAITraceLogsState
 from aitutor.pages.lecture_token_analyzer.state import LectureTokenAnalyzerState
@@ -98,8 +101,8 @@ def test_evaluations_match_snapshot_answers_and_stop_at_later_traces():
         (item["role"], item["content"]) for item in conversation
     ]
     assert messages[1].badges == []
-    assert messages[2].badges == [{"label": "Correct, incomplete", "color": "blue"}]
-    assert messages[4].badges == [{"label": "Sufficient", "color": "green"}]
+    assert messages[2].badges == [EvaluationBadge("Correct, incomplete", "blue")]
+    assert messages[4].badges == [EvaluationBadge("Sufficient", "green")]
 
 
 def test_evaluations_without_result_leave_snapshot_unchanged():
