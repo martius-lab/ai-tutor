@@ -6,7 +6,7 @@ import reflex as rx
 
 import aitutor.global_vars as gv
 from aitutor import DisplayConfigState, routes
-from aitutor.components.level_ai_badge import level_ai_badge
+from aitutor.components.level_ai_badge import classic_ai_badge, level_ai_badge
 from aitutor.language_state import LanguageState
 from aitutor.models import Lecture
 from aitutor.pages.home.state import HomeExerciseCard, HomeState, LectureExerciseGroup
@@ -122,6 +122,7 @@ def global_exercise_card(exercise: HomeExerciseCard) -> rx.Component:
                 rx.cond(
                     exercise.is_beta,
                     level_ai_badge(),
+                    classic_ai_badge(),
                 ),
                 width="100%",
                 align="center",

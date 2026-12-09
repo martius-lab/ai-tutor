@@ -5,7 +5,7 @@ from datetime import datetime
 import reflex as rx
 
 import aitutor.global_vars as gv
-from aitutor.components.level_ai_badge import level_ai_badge
+from aitutor.components.level_ai_badge import classic_ai_badge, level_ai_badge
 from aitutor.language_state import LanguageState
 from aitutor.pages.lecture_exercises.state import (
     ExerciseCard,
@@ -128,6 +128,7 @@ def render_exercise_card(exercise: ExerciseCard) -> rx.Component:
                 rx.cond(
                     exercise.is_beta,
                     level_ai_badge(),
+                    classic_ai_badge(),
                 ),
                 align="center",
                 justify="between",
