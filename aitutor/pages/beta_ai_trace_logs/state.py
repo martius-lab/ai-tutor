@@ -70,7 +70,7 @@ def _filename_timestamp(value: datetime | None = None) -> str:
 def _safe_filename_part(value: str | None, fallback: str = "unknown") -> str:
     """Return a lowercase, filesystem-friendly filename segment."""
     # Split accented letters into letter and accent, so that the ASCII encoding
-    # below keeps the letter ("Müller" -> "muller" instead of "m-ller").
+    # below keeps the letter ("Müller" -> "muller" instead of "mller").
     normalized = unicodedata.normalize("NFKD", value or "")
     ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_value).strip("-").lower()
