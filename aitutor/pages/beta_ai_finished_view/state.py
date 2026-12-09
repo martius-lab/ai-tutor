@@ -91,8 +91,6 @@ class BetaAIFinishedViewState(SessionState):
         self, session: Session, exercise: BetaExercise
     ) -> bool:
         """Return whether the current user may withdraw their submission."""
-        # Kept separate from viewing, so that the two rules can differ later.
-        # The query in `delete_submission` only finds the user's own submission.
         return self._user_may_view_exercise(session, exercise)
 
     @rx.event

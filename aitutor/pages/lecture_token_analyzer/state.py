@@ -296,7 +296,6 @@ class LectureTokenAnalyzerState(SessionState):
                 .join(BetaExercise)
                 .where(BetaExercise.lecture_id == self.current_lecture_id)
             )
-            # UNION also removes duplicates.
             users = session.scalars(
                 union(standard_users_stmt, beta_users_stmt).order_by(LocalUser.username)
             ).all()
