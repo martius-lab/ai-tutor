@@ -1,7 +1,7 @@
 """level ai
 
 Revision ID: eed2d7696dd9
-Revises: e4c7a1b90f32
+Revises: 8399f8f83118
 Create Date: 2026-10-25 16:50:28.487357
 
 """
@@ -13,7 +13,7 @@ import sqlmodel
 
 # revision identifiers, used by Alembic.
 revision: str = 'eed2d7696dd9'
-down_revision: Union[str, None] = 'e4c7a1b90f32'
+down_revision: Union[str, None] = '8399f8f83118'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

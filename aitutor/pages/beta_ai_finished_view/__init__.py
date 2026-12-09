@@ -1,1 +1,1 @@
-"""Beta AI student finished view package."""
+"""Beta AI student finished view page."""

@@ -1,13 +1,15 @@
 """Regression tests for the terminal Level AI simulator."""
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session
 
+from aitutor.beta_ai import simulation as sim
 from aitutor.beta_ai.diagnosis import DiagnosisResponse
 from aitutor.beta_ai.tutor_turn import TutorTurnResponse
 from aitutor.models import (
@@ -16,7 +18,6 @@ from aitutor.models import (
     BetaExercise,
     BetaStudentConceptState,
 )
-from scripts import simulate_beta_ai_exercise as sim
 
 
 def bundle(concept_id=10):
@@ -153,13 +154,11 @@ def test_three_levels_and_higher_level_repair(monkeypatch):
     assert "Newly passed levels this turn" in report
 
 
-def test_turn_limit_does_not_skip_incomplete_concept(monkeypatch, tmp_path):
-    db = tmp_path / "simulation.db"
-    engine = create_engine(f"sqlite:///{db}")
-    SQLModel.metadata.tables["betaexercise"].create(engine)
-    with Session(engine) as session:
-        session.add(BetaExercise(lecture_id=1, id=1, title="Example"))
-        session.commit()
+def test_turn_limit_does_not_skip_incomplete_concept(monkeypatch):
+    session = SimpleNamespace(
+        get=lambda *_: BetaExercise(lecture_id=1, id=1, title="Example")
+    )
+    monkeypatch.setattr(sim.rx, "session", lambda: nullcontext(session))
     bundles = [bundle(10), bundle(11)]
     monkeypatch.setattr(sim, "load_concept_bundles", lambda *_: bundles)
     monkeypatch.setattr(
@@ -177,7 +176,6 @@ def test_turn_limit_does_not_skip_incomplete_concept(monkeypatch, tmp_path):
     outputs = []
     monkeypatch.setattr(sim, "write_outputs", lambda **kwargs: outputs.append(kwargs))
     args = sim.parse_args(["--exercise-id", "1", "--max-turns-per-concept", "1"])
-    args.db_url = f"sqlite:///{db}"
     asyncio.run(sim.run_simulation(args))
     assert turn.await_count == 1
     assert outputs[-1]["stop_reason"] == "max_turns_per_concept"

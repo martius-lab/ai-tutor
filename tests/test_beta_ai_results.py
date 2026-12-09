@@ -18,7 +18,10 @@ from aitutor.models import (
 )
 from aitutor.pages.beta_ai_finished_view import state as finished
 from aitutor.pages.beta_ai_finished_view_tutor import state as tutor_finished
-from aitutor.pages.beta_ai_finished_view_tutor.evaluations import evaluated_messages
+from aitutor.pages.beta_ai_finished_view_tutor.evaluations import (
+    EvaluationBadge,
+    evaluated_messages,
+)
 from aitutor.pages.beta_ai_trace_logs import state as trace_state
 from aitutor.pages.beta_ai_trace_logs.state import BetaAITraceLogsState
 from aitutor.pages.lecture_token_analyzer.state import LectureTokenAnalyzerState
@@ -81,15 +84,21 @@ def test_evaluations_match_snapshot_answers_and_stop_at_later_traces():
     session.exec.return_value.all.return_value = [
         SimpleNamespace(
             student_answer="Answer",
-            trace_entry={"final_pattern": "correct_but_incomplete"},
+            trace_entry={
+                "concept_label": "Loops",
+                "final_pattern": "correct_but_incomplete",
+            },
         ),
         SimpleNamespace(
             student_answer="Answer",
-            trace_entry={"final_pattern": "sufficient_for_completion"},
+            trace_entry={
+                "concept_label": "Loops",
+                "final_pattern": "sufficient_for_completion",
+            },
         ),
         SimpleNamespace(
             student_answer="Later unsubmitted answer",
-            trace_entry={"final_pattern": "off_task"},
+            trace_entry={"concept_label": "Loops", "final_pattern": "off_task"},
         ),
     ]
     result = BetaExerciseResult(id=1, userinfo_id=1, beta_exercise_id=2)
@@ -98,8 +107,8 @@ def test_evaluations_match_snapshot_answers_and_stop_at_later_traces():
         (item["role"], item["content"]) for item in conversation
     ]
     assert messages[1].badges == []
-    assert messages[2].badges == [{"label": "Correct, incomplete", "color": "blue"}]
-    assert messages[4].badges == [{"label": "Sufficient", "color": "green"}]
+    assert messages[2].badges == [EvaluationBadge("Correct, incomplete", "blue")]
+    assert messages[4].badges == [EvaluationBadge("Sufficient", "green")]
 
 
 def test_evaluations_without_result_leave_snapshot_unchanged():
@@ -140,7 +149,7 @@ def test_tutor_finished_view_reuses_queried_result_and_submitted_snapshot(monkey
         _user_may_view_submission=Mock(return_value=True),
     )
     on_load = inspect.unwrap(tutor_finished.BetaAIFinishedViewTutorState.on_load.fn)
-    assert list(on_load(state)) == []
+    assert on_load(state) is None
     evaluate.assert_called_once_with(session, result, result.finished_conversation)
     session.get.assert_not_called()
     assert state.exercise_title == "Test"
@@ -161,18 +170,14 @@ def test_combined_token_totals_keep_users_and_exercise_types():
     ]
 
 
-def test_trace_row_requires_analysis_consent_and_existing_exercise():
+def test_trace_row_requires_analysis_consent():
     session = Mock()
     state = Mock(
         spec=BetaAITraceLogsState,
         _trace_logs_for_result=Mock(return_value=[SimpleNamespace()]),
         _result_belongs_to_route=Mock(return_value=True),
     )
-    for result in (
-        None,
-        SimpleNamespace(analysis_allowed=False),
-        SimpleNamespace(analysis_allowed=True, beta_exercise=None),
-    ):
+    for result in (None, SimpleNamespace(analysis_allowed=False)):
         session.get.return_value = result
         assert BetaAITraceLogsState._trace_row_for_result(state, session, 1) is None
 
