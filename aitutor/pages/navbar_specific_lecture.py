@@ -3,12 +3,10 @@
 from typing import NamedTuple
 
 import reflex as rx
-from sqlmodel import select
 
 from aitutor import routes
 from aitutor.auth.state import SessionState
 from aitutor.language_state import LanguageState
-from aitutor.models import BetaExercise
 from aitutor.utilities.lecture_permissions import (
     user_may_edit_lecture,
     user_may_manage_lecture_exercises,
@@ -65,29 +63,14 @@ class SpecificLectureNavbarState(SessionState):
             )
 
     def _get_current_lecture_id(self) -> int | None:
-        """Resolve a lecture route or the lecture of a Beta AI detail page."""
+        """Return the current lecture id from the route, if available and valid."""
         if self.authenticated_user is None or self.authenticated_user.id is None:
             return None
 
         try:
             return self._get_route_param_or_error("lecture_id", dtype=int)
         except KeyError, ValueError, TypeError:
-            # Fall back to the exercise when no valid lecture ID is available.
-            pass
-
-        try:
-            beta_exercise_id = self._get_route_param_or_error(
-                "beta_exercise_id", dtype=int
-            )
-        except KeyError, ValueError, TypeError:
             return None
-
-        with rx.session() as session:
-            return session.exec(
-                select(BetaExercise.lecture_id).where(
-                    BetaExercise.id == beta_exercise_id
-                )
-            ).first()
 
 
 class SpecificLectureLink(NamedTuple):
