@@ -3,16 +3,12 @@
 import reflex as rx
 
 from aitutor import routes
-from aitutor.global_vars import (
-    SEARCH_EXERCISE_KEY,
-    SEARCH_TAG_KEY,
-    SEARCH_USER_KEY,
-)
 from aitutor.language_state import LanguageState
 from aitutor.pages.lecture_submissions.state import (
     LectureSubmissionsState,
     LectureSubmissionTableRow,
 )
+from aitutor.search.state import SEARCH_INPUT_NAME, SearchKey
 
 
 def header_cell(text, icon: str):
@@ -32,15 +28,19 @@ def show_table_row(table_row: LectureSubmissionTableRow) -> rx.Component:
     return rx.table.row(
         rx.table.cell(
             table_row.username,
-            on_click=LectureSubmissionsState.add_search_value(
-                {"search_value": f'{SEARCH_USER_KEY}:"{table_row.username}"'}
+            on_click=LectureSubmissionsState.add_search_term(
+                {SEARCH_INPUT_NAME: f'{SearchKey.USER}:"{table_row.username}"'}
             ),
             _hover={"cursor": "pointer"},
         ),
         rx.table.cell(
             table_row.exercise_title,
-            on_click=LectureSubmissionsState.add_search_value(
-                {"search_value": f'{SEARCH_EXERCISE_KEY}:"{table_row.exercise_title}"'}
+            on_click=LectureSubmissionsState.add_search_term(
+                {
+                    SEARCH_INPUT_NAME: (
+                        f'{SearchKey.EXERCISE}:"{table_row.exercise_title}"'
+                    )
+                }
             ),
             _hover={"cursor": "pointer"},
         ),
@@ -51,8 +51,8 @@ def show_table_row(table_row: LectureSubmissionTableRow) -> rx.Component:
                     lambda tag: rx.badge(
                         tag,
                         variant="soft",
-                        on_click=LectureSubmissionsState.add_search_value(
-                            {"search_value": f'{SEARCH_TAG_KEY}:"{tag}"'}
+                        on_click=LectureSubmissionsState.add_search_term(
+                            {SEARCH_INPUT_NAME: f'{SearchKey.TAG}:"{tag}"'}
                         ),
                         _hover={"cursor": "pointer"},
                     ),
@@ -101,7 +101,5 @@ def lecture_submissions_table():
             variant="surface",
             size="3",
             width="85vw",
-            overflow_y="auto",
-            max_height="60vh",
         ),
     )

@@ -1,11 +1,11 @@
 """State for the lecture overview page."""
 
-from collections.abc import Iterator
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import reflex as rx
-from sqlmodel import and_, or_, select
+from sqlalchemy import Nullable
+from sqlmodel import and_, col, or_, select
 
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
@@ -19,6 +19,12 @@ from aitutor.models import (
     Lecture,
     LectureRole,
 )
+from aitutor.utilities.exercises import (
+    ExerciseWithDeadline,
+    ExerciseWithMaybeResult,
+    is_submitted,
+    next_due_exercise,
+)
 from aitutor.utilities.lecture_permissions import user_may_view_lecture
 
 
@@ -29,10 +35,10 @@ class LectureOverviewState(SessionState):
     lecture_name: str = ""
     lecturer_name: str = ""
     lecture_information_text: str = ""
-    exercises_with_result: list[tuple[Exercise, ExerciseResult | None]] = []
-    beta_exercises_with_result: list[
-        tuple[BetaExercise, BetaExerciseResult | None]
-    ] = []
+
+    num_total_exercises: int = 0
+    num_completed_exercises: int = 0
+    next_due_exercise: ExerciseWithDeadline | None = None
 
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
@@ -43,7 +49,7 @@ class LectureOverviewState(SessionState):
 
         try:
             lecture_id = self._get_route_param_or_error("lecture_id", dtype=int)
-        except KeyError, ValueError, TypeError:
+        except Exception:
             return rx.redirect(routes.NOT_FOUND)
 
         if not self._user_may_view_lecture(lecture_id):
@@ -56,7 +62,13 @@ class LectureOverviewState(SessionState):
             self._apply_lecture_to_state(lecture)
 
         assert self._authenticated_user_info is not None
-        self._load_lecture_exercises()
+        exercises_with_result = self._load_lecture_exercises()
+
+        self.num_total_exercises = len(exercises_with_result)
+        self.num_completed_exercises = sum(
+            1 for _, result in exercises_with_result if is_submitted(result)
+        )
+        self.next_due_exercise = next_due_exercise(exercises_with_result)
 
     def _reset_lecture_state(self) -> None:
         """Reset all page-local state values."""
@@ -64,8 +76,9 @@ class LectureOverviewState(SessionState):
         self.lecture_name = ""
         self.lecturer_name = ""
         self.lecture_information_text = ""
-        self.exercises_with_result = []
-        self.beta_exercises_with_result = []
+        self.num_total_exercises = 0
+        self.num_completed_exercises = 0
+        self.next_due_exercise = None
 
     def _apply_lecture_to_state(self, lecture: Lecture) -> None:
         """Copy the loaded lecture into state variables for rendering."""
@@ -74,16 +87,16 @@ class LectureOverviewState(SessionState):
         self.lecturer_name = lecture.lecturer_name
         self.lecture_information_text = lecture.lecture_information_text
 
-    def _load_lecture_exercises(self) -> None:
+    def _load_lecture_exercises(self) -> list[ExerciseWithMaybeResult]:
         """Load visible, started exercises for the selected lecture and current user."""
         if self.current_lecture_id is None:
-            self.exercises_with_result = []
-            self.beta_exercises_with_result = []
-            return
+            return []
 
+        now = datetime.now(ZoneInfo(TIME_ZONE))
         with rx.session() as session:
-            stmt = (
-                select(Exercise, ExerciseResult)
+            classic_stmt = (
+                # `Nullable` is just a type hint (can be null due to outer join)
+                select(Exercise, Nullable(ExerciseResult))
                 .join(
                     ExerciseResult,
                     and_(
@@ -94,25 +107,17 @@ class LectureOverviewState(SessionState):
                 )
                 .where(
                     Exercise.lecture_id == self.current_lecture_id,
-                    Exercise.is_hidden.is_(False),  # type: ignore[attr-defined]
-                )
-                # only load exercises that have no deadline
-                # or the deadline is in the future
-                .where(
+                    col(Exercise.is_hidden).is_(False),
+                    # only load exercises that have no deadline or the deadline is in
+                    # the future
                     or_(
                         Exercise.deadline == None,
-                        Exercise.deadline > datetime.now(ZoneInfo(TIME_ZONE)),  # type: ignore
-                    )
+                        col(Exercise.deadline) > now,
+                    ),
                 )
             )
-            self.exercises_with_result = [
-                (exercise, result)
-                for exercise, result in session.exec(stmt).all()
-                if exercise.is_started
-            ]
-
             beta_stmt = (
-                select(BetaExercise, BetaExerciseResult)
+                select(BetaExercise, Nullable(BetaExerciseResult))
                 .join(
                     BetaExerciseResult,
                     and_(
@@ -124,75 +129,23 @@ class LectureOverviewState(SessionState):
                 )
                 .where(
                     BetaExercise.lecture_id == self.current_lecture_id,
-                    BetaExercise.is_hidden.is_(False),  # type: ignore[attr-defined]
-                )
-                .where(
+                    col(BetaExercise.is_hidden).is_(False),
                     or_(
                         BetaExercise.deadline == None,
-                        BetaExercise.deadline > datetime.now(ZoneInfo(TIME_ZONE)),  # type: ignore
-                    )
+                        col(BetaExercise.deadline) > now.replace(tzinfo=None),
+                    ),
                 )
             )
-            self.beta_exercises_with_result = [
+
+            exercises_with_result: list[ExerciseWithMaybeResult] = [
+                *session.exec(classic_stmt).all(),
+                *session.exec(beta_stmt).all(),
+            ]
+            return [
                 (exercise, result)
-                for exercise, result in session.exec(beta_stmt).all()
+                for exercise, result in exercises_with_result
                 if exercise.is_started
             ]
-
-    def _iter_exercises_with_result(
-        self,
-    ) -> Iterator[
-        tuple[
-            Exercise | BetaExercise,
-            ExerciseResult | BetaExerciseResult | None,
-        ]
-    ]:
-        """Iterate over Alpha Tutor and Beta AI exercises uniformly."""
-        yield from self.exercises_with_result
-        yield from self.beta_exercises_with_result
-
-    @rx.var
-    def exercises_num(self) -> int:
-        """Total number of Alpha Tutor and Beta AI exercises."""
-        return len(self.exercises_with_result) + len(self.beta_exercises_with_result)
-
-    @rx.var
-    def completed_exercises_num(self) -> int:
-        """Number of completed lecture exercises."""
-        return len(
-            [
-                result
-                for _, result in self._iter_exercises_with_result()
-                if result and result.finished_conversation
-            ]
-        )
-
-    @rx.var
-    def progress_value(self) -> int:
-        """Progress value for the lecture-specific progress bar."""
-        total = self.exercises_num
-        return int((self.completed_exercises_num / total) * 100) if total > 0 else 100
-
-    @rx.var
-    def next_deadline_task(self) -> str:
-        """Next lecture exercise with a deadline."""
-        time_now = datetime.now(ZoneInfo(TIME_ZONE))
-        tasks: list[tuple[str, datetime]] = []
-        for exercise, result in self._iter_exercises_with_result():
-            if exercise.deadline is None:
-                continue
-            if result and result.finished_conversation:
-                continue
-
-            deadline = exercise.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
-            if deadline > time_now:
-                tasks.append((exercise.title, deadline))
-
-        if not tasks:
-            return ""
-
-        title, deadline = min(tasks, key=lambda t: t[1])
-        return f"{title} – {deadline.strftime('%d.%m.%Y, %H:%M')}"
 
     def _user_may_view_lecture(self, lecture_id: int) -> bool:
         """Check whether the current user may open this lecture."""

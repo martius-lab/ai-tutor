@@ -62,16 +62,6 @@ class Language(StrEnum):
     EN = "en"
 
 
-class UserRole(IntEnum):
-    """
-    Enum for user roles.
-    """
-
-    STUDENT = 1
-    TUTOR = 2
-    ADMIN = 3
-
-
 class GlobalPermission(StrEnum):
     """
     Enum for global roles that apply across all lectures.
@@ -234,7 +224,7 @@ class Exercise(SQLModel, table=True):
     )
     is_hidden: bool = Field(default=False)
     deadline: Optional[datetime] = Field(
-        sa_column=Column(DateTime, nullable=True), default=None
+        sa_column=Column(DateTime(timezone=True), nullable=True), default=None
     )
     days_to_complete: Optional[int] = Field(default=None)
 
@@ -255,9 +245,10 @@ class Exercise(SQLModel, table=True):
         the deadline and days to complete.
         """
         if self.deadline and self.days_to_complete:
-            start = self.deadline - timedelta(days=self.days_to_complete)
+            deadline = to_tz_aware(self.deadline).astimezone(ZoneInfo(TIME_ZONE))
+            start = deadline - timedelta(days=self.days_to_complete)
             return f"{start.strftime('%d.%m.%Y')} -\
-                {self.deadline.strftime('%d.%m.%Y, %H:%M')}"
+                {deadline.strftime('%d.%m.%Y, %H:%M %Z')}"
         else:
             return "No deadline"
 
@@ -268,7 +259,7 @@ class Exercise(SQLModel, table=True):
         It is used to show what exercise is automatically hidden
         """
         if self.deadline and self.days_to_complete:
-            end = self.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
+            end = to_tz_aware(self.deadline)
             start = end - timedelta(days=self.days_to_complete)
             current_time = datetime.now(ZoneInfo(TIME_ZONE))
             return current_time > start
@@ -281,7 +272,7 @@ class Exercise(SQLModel, table=True):
         flag wheter the deadline of the exercise is over.
         """
         if self.deadline:
-            deadline = self.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
+            deadline = to_tz_aware(self.deadline)
             return datetime.now(ZoneInfo(TIME_ZONE)) > deadline
         return False
 
@@ -428,7 +419,7 @@ class BetaExerciseResult(SQLModel, table=True):
     userinfo_id: int = Field(foreign_key="userinfo.id", ondelete="CASCADE")
 
     # ORM relationships
-    beta_exercise: Optional[BetaExercise] = Relationship()
+    beta_exercise: BetaExercise = Relationship()
     userinfo: UserInfo = Relationship()
 
     def __repr__(self):
@@ -584,7 +575,6 @@ class UserInfo(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="localuser.id", ondelete="CASCADE")
     email: str
-    role: UserRole
     language: Language = Field(default=Language.EN)
     #: Whether the address in :attr:`email` has been confirmed by the user.
     #: Once true, it must never be set back to false for a user, otherwise the account
@@ -659,6 +649,11 @@ class Config(SQLModel, table=True):
     banner_message_type: BannerMessageType = Field(default=BannerMessageType.INFO)
     #: Whether to show the info banner or not.
     banner_is_open: bool = Field(default=False)
+    #: Comma-separated list of email domains that are allowed to register an
+    #: account.  If empty, all domains are allowed.
+    allowed_email_domains: str = Field(
+        default="", sa_column_kwargs={"server_default": ""}
+    )
 
     def __repr__(self):
         return f"<Config(id={self.id})>"
