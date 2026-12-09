@@ -41,9 +41,9 @@ def test_submission_rechecks_deadline(monkeypatch, overdue):
     state = SimpleNamespace(
         running_diagnosis=False,
         _has_current_chat_access=lambda: True,
-        completion_unlocked=True,
-        current_beta_exercise_id=1,
-        current_userinfo_id=2,
+        _completion_unlocked=True,
+        _current_beta_exercise_id=1,
+        _current_userinfo_id=2,
         messages=[{"role": "student", "content": "Answer"}],
         language="en",
         conversation_is_submitted=False,
@@ -78,9 +78,9 @@ def test_trace_keeps_answered_concept_after_transition(monkeypatch):
 
     monkeypatch.setattr(chat.rx, "session", session_context)
     state = SimpleNamespace(
-        current_beta_exercise_id=1,
-        current_userinfo_id=2,
-        selected_concept_id=20,
+        _current_beta_exercise_id=1,
+        _current_userinfo_id=2,
+        _selected_concept_id=20,
     )
     chat.BetaAIChatState._append_trace_to_db(
         state,  # type: ignore[arg-type]
@@ -105,8 +105,8 @@ def test_save_forwards_answered_concept_id():
     state._append_trace_to_db.assert_called_once_with(
         beta_exercise_result_id=3, beta_concept_id=10, trace_entry=trace
     )
-    assert state.last_trace_log_id == 4
-    assert state.trace_history_count == 5
+    assert state._last_trace_log_id == 4
+    assert state._trace_history_count == 5
 
 
 def test_append_tutor_turn_updates_question_context():
@@ -120,9 +120,9 @@ def test_append_tutor_turn_updates_question_context():
     chat.BetaAIChatState._append_tutor_turn_message(state, turn)  # type: ignore[arg-type]
     assert state.messages[0]["role"] == "tutor"
     assert "Good start." in state.messages[0]["content"]
-    assert state.current_question == "Why?"
-    assert state.current_question_level == "explain_reasoning"
-    assert state.current_focus_core_point_id == 14
+    assert state._current_question == "Why?"
+    assert state._current_question_level == "explain_reasoning"
+    assert state._current_focus_core_point_id == 14
 
 
 def test_submit_button_constructs_with_reflex_condition():
@@ -163,25 +163,25 @@ def test_completion_trace_retains_finished_concept_context(monkeypatch):
         _has_current_chat_access=lambda: True,
         student_message="My answer",
         token_limit_reached=False,
-        selected_concept_id=10,
+        _selected_concept_id=10,
         running_diagnosis=False,
         messages=[],
         exercise_title="Exercise",
-        selected_concept_label="Finished concept",
-        selected_concept_description="Description",
-        core_points=[],
-        misconceptions=[],
-        current_question="Explain",
-        current_question_level="apply_or_compare",
-        current_focus_core_point_id=None,
-        level_status={"apply_or_compare": "passed"},
-        cumulative_covered_core_point_ids=[],
-        cumulative_missing_core_point_ids=[],
+        _selected_concept_label="Finished concept",
+        _selected_concept_description="Description",
+        _core_points=[],
+        _misconceptions=[],
+        _current_question="Explain",
+        _current_question_level="apply_or_compare",
+        _current_focus_core_point_id=None,
+        _level_status={"apply_or_compare": "passed"},
+        _cumulative_covered_core_point_ids=[],
+        _cumulative_missing_core_point_ids=[],
         _save_conversation_to_db=Mock(),
         _build_cumulative_diagnosis=Mock(return_value=diagnosis),
-        concept_state="secure",
-        active_misconceptions=[{"label": "Old active"}],
-        resolved_misconceptions=[{"label": "Old resolved"}],
+        _concept_state="secure",
+        _active_misconceptions=[{"label": "Old active"}],
+        _resolved_misconceptions=[{"label": "Old resolved"}],
         _save_last_policy_action_to_student_state=Mock(),
         _generate_concept_intro_turn=AsyncMock(return_value=TutorTurnResponse()),
         _append_tutor_turn_message=Mock(),
@@ -189,10 +189,10 @@ def test_completion_trace_retains_finished_concept_context(monkeypatch):
     )
 
     def advance():
-        state.selected_concept_id = 20
-        state.level_status = {}
-        state.active_misconceptions = []
-        state.resolved_misconceptions = []
+        state._selected_concept_id = 20
+        state._level_status = {}
+        state._active_misconceptions = []
+        state._resolved_misconceptions = []
         return {"advanced": True, "previous_label": "Finished concept"}
 
     state._advance_to_next_incomplete_concept = advance
@@ -244,10 +244,38 @@ def test_missing_concept_state_is_logged(monkeypatch, caplog):
 
     monkeypatch.setattr(chat.rx, "session", session_context)
     state = SimpleNamespace(
-        current_userinfo_id=1, current_beta_exercise_id=2, selected_concept_id=3
+        _current_userinfo_id=1, _current_beta_exercise_id=2, _selected_concept_id=3
     )
 
-    chat.BetaAIChatState._save_last_policy_action_to_student_state(state, "probe")
+    chat.BetaAIChatState._save_last_policy_action_to_student_state(
+        state,  # type: ignore[arg-type]
+        "probe",
+    )
 
     assert "No Level AI concept state" in caplog.text
     assert session.commit.call_count == 0
+
+
+def test_only_displayed_chat_vars_are_sent_to_the_browser():
+    # Public state vars are sent to the browser. Everything the page does not show,
+    # in particular the core points and misconceptions of the exercise, must stay a
+    # private backend var.
+    own_vars = set(chat.BetaAIChatState.base_vars) - set(SessionState.base_vars)
+
+    assert own_vars == {
+        "analysis_allowed",
+        "conversation_is_submitted",
+        "exercise_description",
+        "exercise_title",
+        "is_overdue",
+        "last_diagnosis_pattern",
+        "last_policy_action",
+        "last_policy_rule_id",
+        "last_trace_json",
+        "messages",
+        "report_text",
+        "running_diagnosis",
+        "source_material_filename",
+        "student_message",
+        "submit_time_stamp",
+    }
