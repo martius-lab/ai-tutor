@@ -130,6 +130,9 @@ class LectureReportViewState(SessionState):
                         check_passed=msg.get("check_passed", False),
                     )
                     for msg in conversation_data
+                    # The snapshot starts with the system prompt, which is not
+                    # part of the conversation.
+                    if msg["role"] != Role.SYSTEM.value
                 ]
 
     @rx.event
