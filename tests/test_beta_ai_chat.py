@@ -13,6 +13,8 @@ import pytest
 import aitutor.global_vars as gv
 from aitutor.auth.state import SessionState
 from aitutor.beta_ai.diagnosis import DiagnosisResponse
+from aitutor.beta_ai.policy import PolicyPreview
+from aitutor.beta_ai.schemas import OpenAIUsageError
 from aitutor.beta_ai.tutor_turn import TutorTurnResponse
 from aitutor.global_vars import TIME_ZONE
 from aitutor.models import BetaExercise
@@ -129,14 +131,41 @@ def test_submit_button_constructs_with_reflex_condition():
     assert beta_submit_button() is not None
 
 
+class ChatContext(SimpleNamespace):
+    """Stand-in for the state proxy of the background send_message task.
+
+    It uses the real turn helpers, so the tests run the actual turn logic and only
+    replace database access and language model calls.
+    """
+
+    _start_turn = chat.BetaAIChatState._start_turn
+    _diagnose_turn = chat.BetaAIChatState._diagnose_turn
+    _fail_turn = chat.BetaAIChatState._fail_turn
+    _finish_secure_concept = chat.BetaAIChatState._finish_secure_concept
+    _introduce_next_concept = chat.BetaAIChatState._introduce_next_concept
+    _plan_next_question = chat.BetaAIChatState._plan_next_question
+    _generate_tutor_turn = chat.BetaAIChatState._generate_tutor_turn
+    _replace_leaky_tutor_turn = chat.BetaAIChatState._replace_leaky_tutor_turn
+    _record_finished_turn = chat.BetaAIChatState._record_finished_turn
+    _finish_with_processing_error = chat.BetaAIChatState._finish_with_processing_error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+def run_send_message(state) -> list:
+    """Run send_message to the end and return the events it yields."""
+
+    async def run_turn():
+        return [event async for event in chat.BetaAIChatState.send_message.fn(state)]
+
+    return asyncio.run(run_turn())
+
+
 def test_completion_trace_retains_finished_concept_context(monkeypatch):
-    class ChatContext(SimpleNamespace):
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
     diagnosis = DiagnosisResponse(diagnosis_pattern="sufficient_for_completion")
     monkeypatch.setattr(
         chat, "run_structured_llm_diagnosis", AsyncMock(return_value=diagnosis)
@@ -197,11 +226,7 @@ def test_completion_trace_retains_finished_concept_context(monkeypatch):
 
     state._advance_to_next_incomplete_concept = advance
 
-    async def run_turn():
-        async for _ in chat.BetaAIChatState.send_message.fn(state):
-            pass
-
-    asyncio.run(run_turn())
+    run_send_message(state)
     trace = state._save_conversation_and_trace.call_args.args[0]
     assert state._save_conversation_and_trace.call_args.kwargs == {
         "beta_concept_id": 10
@@ -211,6 +236,136 @@ def test_completion_trace_retains_finished_concept_context(monkeypatch):
     assert trace["level_status"] == {"apply_or_compare": "passed"}
     assert trace["next_concept_level_status"] == {}
     assert state.running_diagnosis is False
+
+
+def with_tokens(response, tokens):
+    response.tokens_used = tokens
+    return response
+
+
+POLICY = PolicyPreview(
+    rule_id="R-TEST",
+    action="ask_targeted_followup",
+    rationale="Test",
+    suggested_prompt="Ask a follow-up question.",
+)
+
+
+def normal_turn_state(monkeypatch, **replacements):
+    """Return a chat state for a turn on an unfinished concept, with stubbed I/O."""
+    diagnosis = with_tokens(DiagnosisResponse(diagnosis_pattern="unclear"), 3)
+    functions = {
+        "run_structured_llm_diagnosis": AsyncMock(return_value=diagnosis),
+        "validate_and_normalize_diagnosis": Mock(
+            return_value=SimpleNamespace(
+                diagnosis=diagnosis,
+                llm_suggested_pattern=diagnosis.diagnosis_pattern,
+                errors=[],
+                warnings=[],
+            )
+        ),
+        "preview_policy_action": Mock(return_value=POLICY),
+        "choose_question_level": Mock(return_value="explain_reasoning"),
+        "should_use_level_transition_policy": Mock(return_value=False),
+        "policy_preview_for_level_repair": Mock(return_value=None),
+        "run_tutor_turn_generation": AsyncMock(
+            return_value=with_tokens(TutorTurnResponse(next_question="Why?"), 7)
+        ),
+        "tutor_turn_reveals_answer": Mock(return_value=False),
+        "build_diagnosis_trace": Mock(return_value=SimpleNamespace(model_dump=dict)),
+    }
+    functions.update(replacements)
+    for name, function in functions.items():
+        monkeypatch.setattr(chat, name, function)
+    return ChatContext(
+        language="en",
+        _has_current_chat_access=lambda: True,
+        student_message="My answer",
+        token_limit_reached=False,
+        _selected_concept_id=10,
+        running_diagnosis=False,
+        messages=[],
+        exercise_title="Exercise",
+        _selected_concept_label="Concept",
+        _selected_concept_description="Description",
+        _core_points=[],
+        _misconceptions=[],
+        _current_question="Explain",
+        _current_question_level="basic_understanding",
+        _current_focus_core_point_id=None,
+        _level_status={"basic_understanding": "passed"},
+        _cumulative_covered_core_point_ids=[],
+        _cumulative_missing_core_point_ids=[],
+        _concept_state="developing",
+        _active_misconceptions=[],
+        _resolved_misconceptions=[],
+        _save_conversation_to_db=Mock(),
+        _build_cumulative_diagnosis=Mock(return_value=diagnosis),
+        _save_last_policy_action_to_student_state=Mock(),
+        _append_tutor_turn_message=Mock(),
+        _save_conversation_and_trace=Mock(),
+    )
+
+
+def saved_token_counts(state) -> list[int]:
+    return [
+        call.kwargs["tokens_to_add"]
+        for call in state._save_conversation_to_db.call_args_list
+    ]
+
+
+def test_turn_saves_tokens_reply_and_trace(monkeypatch):
+    state = normal_turn_state(monkeypatch)
+
+    run_send_message(state)
+
+    assert saved_token_counts(state) == [3, 7]
+    reply = state._append_tutor_turn_message.call_args.args[0]
+    assert reply.next_question == "Why?"
+    trace = state._save_conversation_and_trace.call_args.args[0]
+    assert trace["generated_tutor_turn"] == reply.model_dump()
+    assert trace["current_question"] == "Explain"
+    assert state._save_conversation_and_trace.call_args.kwargs == {
+        "beta_concept_id": 10
+    }
+    assert state.last_policy_action == POLICY.action
+    assert state.messages == [{"role": "student", "content": "My answer"}]
+    assert state.student_message == ""
+    assert state.running_diagnosis is False
+
+
+def test_failed_diagnosis_saves_used_tokens_and_shows_error(monkeypatch):
+    state = normal_turn_state(
+        monkeypatch,
+        run_structured_llm_diagnosis=AsyncMock(
+            side_effect=OpenAIUsageError("No result", tokens_used=5)
+        ),
+    )
+
+    events = run_send_message(state)
+
+    assert saved_token_counts(state) == [5]
+    assert state.messages[-1]["role"] == "tutor"
+    assert state.running_diagnosis is False
+    assert events[-1] is not None
+    assert state._save_conversation_and_trace.call_count == 0
+
+
+def test_reply_that_still_reveals_the_answer_is_replaced(monkeypatch):
+    fallback = TutorTurnResponse(next_question="Safe question")
+    state = normal_turn_state(
+        monkeypatch,
+        tutor_turn_reveals_answer=Mock(return_value=True),
+        repair_leaky_tutor_turn=AsyncMock(
+            return_value=with_tokens(TutorTurnResponse(next_question="Leaky"), 8)
+        ),
+        safe_fallback_tutor_turn=Mock(return_value=fallback),
+    )
+
+    run_send_message(state)
+
+    assert saved_token_counts(state) == [3, 7, 8]
+    assert state._append_tutor_turn_message.call_args.args[0] is fallback
 
 
 def test_only_intended_chat_methods_are_callable_from_the_browser():

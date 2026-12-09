@@ -1,10 +1,12 @@
 """State for the Beta AI chat page."""
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import reflex as rx
+from reflex.event import EventSpec
 from sqlmodel import col, select
 
 import aitutor.global_vars as gv
@@ -14,6 +16,7 @@ from aitutor.auth.state import SessionState
 from aitutor.beta_ai.audit import build_diagnosis_trace
 from aitutor.beta_ai.diagnosis import (
     DiagnosisResponse,
+    DiagnosisValidationResult,
     validate_and_normalize_diagnosis,
 )
 from aitutor.beta_ai.diagnosis import (
@@ -33,6 +36,7 @@ from aitutor.beta_ai.student_state import (
     update_student_concept_state_from_diagnosis,
 )
 from aitutor.beta_ai.tutor_turn import (
+    QuestionLevel,
     TutorTurnResponse,
     choose_question_level,
     repair_leaky_tutor_turn,
@@ -82,6 +86,80 @@ def beta_exercise_is_accessible(
 def tokens_used_from_exception(exc: Exception) -> int:
     """Return OpenAI usage attached to an exception, if available."""
     return exc.tokens_used if isinstance(exc, OpenAIUsageError) else 0
+
+
+@dataclass(frozen=True)
+class TurnInput:
+    """Chat state that one student turn works with, captured when the turn starts.
+
+    The turn runs as a background task and releases the state lock while it waits
+    for the language model, so later steps use these values, not the live state.
+    """
+
+    message: str
+    exercise_title: str
+    concept_id: int
+    concept_label: str
+    concept_description: str
+    core_points: list[BetaCorePoint]
+    misconceptions: list[BetaMisconception]
+    conversation_context: list[dict[str, str]]
+    current_question: str
+    current_question_level: str
+    current_focus_core_point_id: int | None
+    previous_level_status: dict[str, str]
+    cumulative_evidence_summary: str
+
+
+def concept_completion_policy(concept_label: str) -> PolicyPreview:
+    """Return the policy for moving on from a concept the student has completed."""
+    return PolicyPreview(
+        rule_id="R-CONCEPT-SECURE-01",
+        action="advance_to_next_concept",
+        rationale=(
+            "The current concept has passed basic understanding, "
+            "explain reasoning, and apply/compare. The next didactic "
+            "step is to advance to the next incomplete concept."
+        ),
+        feedback_brief=(
+            f"The student has completed '{concept_label}' across the required levels."
+        ),
+        suggested_prompt="Advance to the next concept.",
+    )
+
+
+def build_turn_trace_entry(
+    turn: TurnInput,
+    validation_result: DiagnosisValidationResult,
+    cumulative_diagnosis: DiagnosisResponse,
+    policy_preview: PolicyPreview,
+) -> dict:
+    """Build the trace fields that every diagnosed student turn records."""
+    trace = build_diagnosis_trace(
+        exercise_title=turn.exercise_title,
+        concept_label=turn.concept_label,
+        concept_description=turn.concept_description,
+        student_answer=turn.message,
+        diagnosis=cumulative_diagnosis,
+        llm_suggested_pattern=validation_result.llm_suggested_pattern,
+        validation_errors=validation_result.errors,
+        validation_warnings=validation_result.warnings,
+        policy_preview=policy_preview,
+    )
+    trace_entry = trace.model_dump()
+    trace_entry["latest_turn_diagnosis"] = validation_result.diagnosis.model_dump()
+    trace_entry["cumulative_diagnosis"] = cumulative_diagnosis.model_dump()
+    trace_entry["cumulative_covered_core_point_ids"] = (
+        cumulative_diagnosis.covered_core_point_ids
+    )
+    trace_entry["cumulative_missing_core_point_ids"] = (
+        cumulative_diagnosis.missing_core_point_ids
+    )
+    trace_entry["policy_based_on"] = "cumulative_concept_evidence"
+    trace_entry["current_question"] = turn.current_question
+    trace_entry["current_question_level"] = turn.current_question_level
+    trace_entry["current_focus_core_point_id"] = turn.current_focus_core_point_id
+    return trace_entry
 
 
 class BetaAIChatState(SessionState):
@@ -1396,265 +1474,54 @@ class BetaAIChatState(SessionState):
                 return
             if self.running_diagnosis:
                 return
-
-            self.running_diagnosis = True
-            self.student_message = ""
-            self.messages.append({"role": "student", "content": message})
-
-            exercise_title = self.exercise_title
-            concept_label = self._selected_concept_label
-            concept_id = self._selected_concept_id
-            concept_description = self._selected_concept_description
-            core_points = self._core_points
-            misconceptions = self._misconceptions
-            conversation_context = list(self.messages)
-            current_question = self._current_question
-            current_question_level = self._current_question_level
-            current_focus_core_point_id = self._current_focus_core_point_id
-            previous_level_status = dict(self._level_status)
-            cumulative_evidence_summary = build_cumulative_evidence_summary(
-                core_points=core_points,
-                covered_core_point_ids=self._cumulative_covered_core_point_ids,
-                missing_core_point_ids=self._cumulative_missing_core_point_ids,
-            )
+            turn = self._start_turn(message)
         yield
 
         try:
-            raw_diagnosis = await run_structured_llm_diagnosis(
-                exercise_title=exercise_title,
-                concept_label=concept_label,
-                concept_description=concept_description,
-                core_points=core_points,
-                misconceptions=misconceptions,
-                student_answer=message,
-                conversation_context=conversation_context,
-                cumulative_evidence_summary=cumulative_evidence_summary,
-                current_question=current_question,
-                current_question_level=current_question_level,
-                current_focus_core_point_id=current_focus_core_point_id,
-            )
-            async with self:
-                self._save_conversation_to_db(tokens_to_add=raw_diagnosis.tokens_used)
-            validation_result = validate_and_normalize_diagnosis(
-                raw_diagnosis,
-                core_points=core_points,
-                student_answer=message,
-                conversation_context=conversation_context,
-            )
+            validation_result = await self._diagnose_turn(turn)
         except Exception as exc:
-            async with self:
-                self._save_conversation_to_db(
-                    tokens_to_add=tokens_used_from_exception(exc)
-                )
-                self._finish_with_processing_error()
-            yield rx.toast.error(
-                description=BT.beta_ai_processing_failed(
-                    self.language, "diagnosis", exc
-                ),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
-            )
+            yield await self._fail_turn("diagnosis", exc, save_tokens=True)
             return
 
         try:
             async with self:
                 cumulative_diagnosis = self._build_cumulative_diagnosis(
                     latest_diagnosis=validation_result.diagnosis,
-                    student_answer=message,
+                    student_answer=turn.message,
                 )
         except Exception as exc:
-            async with self:
-                self._finish_with_processing_error()
-            yield rx.toast.error(
-                description=BT.beta_ai_processing_failed(
-                    self.language, "student_state", exc
-                ),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
-            )
+            yield await self._fail_turn("student_state", exc)
             return
 
         try:
             policy_preview = preview_policy_action(
                 cumulative_diagnosis,
-                concept_label=concept_label,
-                concept_description=concept_description,
-                core_points=core_points,
-                misconceptions=misconceptions,
+                concept_label=turn.concept_label,
+                concept_description=turn.concept_description,
+                core_points=turn.core_points,
+                misconceptions=turn.misconceptions,
             )
         except Exception as exc:
-            async with self:
-                self._finish_with_processing_error()
-            yield rx.toast.error(
-                description=BT.beta_ai_processing_failed(self.language, "policy", exc),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
-            )
+            yield await self._fail_turn("policy", exc)
             return
+
         if self._concept_state == ConceptState.SECURE:
-            async with self:
-                completed_level_status = dict(self._level_status)
-                completed_concept_state = self._concept_state
-                completed_active_misconceptions = list(self._active_misconceptions)
-                completed_resolved_misconceptions = list(self._resolved_misconceptions)
-                completion_policy_preview = PolicyPreview(
-                    rule_id="R-CONCEPT-SECURE-01",
-                    action="advance_to_next_concept",
-                    rationale=(
-                        "The current concept has passed basic understanding, "
-                        "explain reasoning, and apply/compare. The next didactic "
-                        "step is to advance to the next incomplete concept."
-                    ),
-                    feedback_brief=(
-                        f"The student has completed '{concept_label}' across the "
-                        "required levels."
-                    ),
-                    suggested_prompt="Advance to the next concept.",
-                )
-                self._save_last_policy_action_to_student_state(
-                    completion_policy_preview.action
-                )
-                concept_transition = self._advance_to_next_incomplete_concept()
+            async for event in self._finish_secure_concept(
+                turn, validation_result, cumulative_diagnosis
+            ):
+                yield event
+            return
 
-            if concept_transition.get("advanced"):
-                previous_label = str(
-                    concept_transition.get("previous_label") or concept_label
-                )
-                try:
-                    transition_turn = await self._generate_concept_intro_turn(
-                        previous_concept_label=previous_label,
-                        transition_kind="automatic",
-                    )
-                    async with self:
-                        self._save_conversation_to_db(
-                            tokens_to_add=transition_turn.tokens_used
-                        )
-                        self._append_tutor_turn_message(transition_turn)
-                except OpenAIUsageError as exc:
-                    async with self:
-                        self._save_conversation_to_db(tokens_to_add=exc.tokens_used)
-                        self._append_concept_transition_message(
-                            previous_label=previous_label,
-                            automatic=True,
-                        )
-                except Exception:
-                    async with self:
-                        self._append_concept_transition_message(
-                            previous_label=previous_label,
-                            automatic=True,
-                        )
-
-            try:
-                async with self:
-                    trace = build_diagnosis_trace(
-                        exercise_title=exercise_title,
-                        concept_label=concept_label,
-                        concept_description=concept_description,
-                        student_answer=message,
-                        diagnosis=cumulative_diagnosis,
-                        llm_suggested_pattern=validation_result.llm_suggested_pattern,
-                        validation_errors=validation_result.errors,
-                        validation_warnings=validation_result.warnings,
-                        policy_preview=completion_policy_preview,
-                    )
-                    trace_entry = trace.model_dump()
-                    trace_entry["latest_turn_diagnosis"] = (
-                        validation_result.diagnosis.model_dump()
-                    )
-                    trace_entry["cumulative_diagnosis"] = (
-                        cumulative_diagnosis.model_dump()
-                    )
-                    trace_entry["cumulative_covered_core_point_ids"] = (
-                        cumulative_diagnosis.covered_core_point_ids
-                    )
-                    trace_entry["cumulative_missing_core_point_ids"] = (
-                        cumulative_diagnosis.missing_core_point_ids
-                    )
-                    trace_entry["policy_based_on"] = "cumulative_concept_evidence"
-                    trace_entry["current_question"] = current_question
-                    trace_entry["current_question_level"] = current_question_level
-                    trace_entry["current_focus_core_point_id"] = (
-                        current_focus_core_point_id
-                    )
-                    trace_entry["concept_transition"] = concept_transition
-                    trace_entry["level_status"] = completed_level_status
-                    trace_entry["active_misconceptions"] = (
-                        completed_active_misconceptions
-                    )
-                    trace_entry["resolved_misconceptions"] = (
-                        completed_resolved_misconceptions
-                    )
-                    trace_entry["completed_concept_state"] = completed_concept_state
-                    trace_entry["next_concept_level_status"] = self._level_status
-
-                    self.last_diagnosis_pattern = cumulative_diagnosis.diagnosis_pattern
-                    self.last_policy_action = completion_policy_preview.action
-                    self.last_policy_rule_id = completion_policy_preview.rule_id
-                    self.last_trace_json = trace_log_json(trace_entry)
-                    self._save_conversation_and_trace(
-                        trace_entry, beta_concept_id=concept_id
-                    )
-                    self.running_diagnosis = False
-                return
-            except Exception as exc:
-                async with self:
-                    self._finish_with_processing_error()
-                yield rx.toast.error(
-                    description=BT.beta_ai_processing_failed(
-                        self.language, "completion", exc
-                    ),
-                    duration=5000,
-                    position="bottom-center",
-                    invert=True,
-                )
-                return
         async with self:
             self._save_last_policy_action_to_student_state(policy_preview.action)
         try:
-            next_question_level = choose_question_level(
-                cumulative_diagnosis,
-                self._level_status,
-                current_question_level=current_question_level,  # type: ignore[arg-type]
-            )
-            use_level_transition_policy = should_use_level_transition_policy(
-                previous_level_status=previous_level_status,
-                current_level_status=self._level_status,
-                current_question_level=current_question_level,
-                next_question_level=next_question_level,
-            )
-            level_transition_policy_preview = (
-                policy_preview_for_next_level(
-                    concept_label=concept_label,
-                    concept_description=concept_description,
-                    next_question_level=next_question_level,
-                )
-                if use_level_transition_policy
-                else None
-            )
-            level_repair_policy_preview = (
-                None
-                if level_transition_policy_preview is not None
-                else policy_preview_for_level_repair(
-                    diagnosis=cumulative_diagnosis,
-                    concept_label=concept_label,
-                    concept_description=concept_description,
-                    question_level=current_question_level,
-                )
-            )
+            (
+                next_question_level,
+                level_transition_policy_preview,
+                level_repair_policy_preview,
+            ) = self._plan_next_question(turn, cumulative_diagnosis)
         except Exception as exc:
-            async with self:
-                self._finish_with_processing_error()
-            yield rx.toast.error(
-                description=BT.beta_ai_processing_failed(
-                    self.language, "question_level", exc
-                ),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
-            )
+            yield await self._fail_turn("question_level", exc)
             return
         if level_repair_policy_preview is not None:
             policy_preview = level_repair_policy_preview
@@ -1664,67 +1531,263 @@ class BetaAIChatState(SessionState):
             policy_preview = level_transition_policy_preview
             async with self:
                 self._save_last_policy_action_to_student_state(policy_preview.action)
+
+        tutor_turn = await self._generate_tutor_turn(
+            turn,
+            cumulative_diagnosis,
+            policy_preview,
+            next_question_level,
+            level_transition=level_transition_policy_preview is not None,
+        )
         try:
-            if level_transition_policy_preview is not None:
+            trace_entry = build_turn_trace_entry(
+                turn, validation_result, cumulative_diagnosis, policy_preview
+            )
+            trace_entry["generated_tutor_turn"] = tutor_turn.model_dump()
+            trace_entry["level_status"] = self._level_status
+            trace_entry["active_misconceptions"] = self._active_misconceptions
+            trace_entry["resolved_misconceptions"] = self._resolved_misconceptions
+
+            async with self:
+                self._append_tutor_turn_message(tutor_turn)
+                self._record_finished_turn(
+                    trace_entry, cumulative_diagnosis, policy_preview, turn.concept_id
+                )
+        except Exception as exc:
+            yield await self._fail_turn("tutor_response", exc)
+
+    def _start_turn(self, message: str) -> TurnInput:
+        """Show the student message and capture the context of this turn.
+
+        Must be called while holding the state lock.
+        """
+        assert self._selected_concept_id is not None
+        self.running_diagnosis = True
+        self.student_message = ""
+        self.messages.append({"role": "student", "content": message})
+        return TurnInput(
+            message=message,
+            exercise_title=self.exercise_title,
+            concept_id=self._selected_concept_id,
+            concept_label=self._selected_concept_label,
+            concept_description=self._selected_concept_description,
+            core_points=self._core_points,
+            misconceptions=self._misconceptions,
+            conversation_context=list(self.messages),
+            current_question=self._current_question,
+            current_question_level=self._current_question_level,
+            current_focus_core_point_id=self._current_focus_core_point_id,
+            previous_level_status=dict(self._level_status),
+            cumulative_evidence_summary=build_cumulative_evidence_summary(
+                core_points=self._core_points,
+                covered_core_point_ids=self._cumulative_covered_core_point_ids,
+                missing_core_point_ids=self._cumulative_missing_core_point_ids,
+            ),
+        )
+
+    async def _diagnose_turn(self, turn: TurnInput) -> DiagnosisValidationResult:
+        """Diagnose the student answer with the LLM and validate the result."""
+        raw_diagnosis = await run_structured_llm_diagnosis(
+            exercise_title=turn.exercise_title,
+            concept_label=turn.concept_label,
+            concept_description=turn.concept_description,
+            core_points=turn.core_points,
+            misconceptions=turn.misconceptions,
+            student_answer=turn.message,
+            conversation_context=turn.conversation_context,
+            cumulative_evidence_summary=turn.cumulative_evidence_summary,
+            current_question=turn.current_question,
+            current_question_level=turn.current_question_level,
+            current_focus_core_point_id=turn.current_focus_core_point_id,
+        )
+        async with self:
+            self._save_conversation_to_db(tokens_to_add=raw_diagnosis.tokens_used)
+        return validate_and_normalize_diagnosis(
+            raw_diagnosis,
+            core_points=turn.core_points,
+            student_answer=turn.message,
+            conversation_context=turn.conversation_context,
+        )
+
+    async def _fail_turn(
+        self, stage: str, exc: Exception, *, save_tokens: bool = False
+    ) -> EventSpec:
+        """Stop the turn after a failed step and return the error toast to show."""
+        async with self:
+            if save_tokens:
+                self._save_conversation_to_db(
+                    tokens_to_add=tokens_used_from_exception(exc)
+                )
+            self._finish_with_processing_error()
+        return rx.toast.error(
+            description=BT.beta_ai_processing_failed(self.language, stage, exc),
+            duration=5000,
+            position="bottom-center",
+            invert=True,
+        )
+
+    async def _finish_secure_concept(
+        self,
+        turn: TurnInput,
+        validation_result: DiagnosisValidationResult,
+        cumulative_diagnosis: DiagnosisResponse,
+    ):
+        """Complete a secure concept, move on to the next one and save the turn."""
+        async with self:
+            completed_level_status = dict(self._level_status)
+            completed_concept_state = self._concept_state
+            completed_active_misconceptions = list(self._active_misconceptions)
+            completed_resolved_misconceptions = list(self._resolved_misconceptions)
+            completion_policy_preview = concept_completion_policy(turn.concept_label)
+            self._save_last_policy_action_to_student_state(
+                completion_policy_preview.action
+            )
+            concept_transition = self._advance_to_next_incomplete_concept()
+
+        if concept_transition.get("advanced"):
+            await self._introduce_next_concept(
+                str(concept_transition.get("previous_label") or turn.concept_label)
+            )
+
+        try:
+            async with self:
+                trace_entry = build_turn_trace_entry(
+                    turn,
+                    validation_result,
+                    cumulative_diagnosis,
+                    completion_policy_preview,
+                )
+                trace_entry["concept_transition"] = concept_transition
+                trace_entry["level_status"] = completed_level_status
+                trace_entry["active_misconceptions"] = completed_active_misconceptions
+                trace_entry["resolved_misconceptions"] = (
+                    completed_resolved_misconceptions
+                )
+                trace_entry["completed_concept_state"] = completed_concept_state
+                trace_entry["next_concept_level_status"] = self._level_status
+
+                self._record_finished_turn(
+                    trace_entry,
+                    cumulative_diagnosis,
+                    completion_policy_preview,
+                    turn.concept_id,
+                )
+        except Exception as exc:
+            yield await self._fail_turn("completion", exc)
+
+    async def _introduce_next_concept(self, previous_label: str) -> None:
+        """Add the tutor's introduction of the concept the chat just moved to."""
+        try:
+            transition_turn = await self._generate_concept_intro_turn(
+                previous_concept_label=previous_label,
+                transition_kind="automatic",
+            )
+            async with self:
+                self._save_conversation_to_db(tokens_to_add=transition_turn.tokens_used)
+                self._append_tutor_turn_message(transition_turn)
+        except OpenAIUsageError as exc:
+            async with self:
+                self._save_conversation_to_db(tokens_to_add=exc.tokens_used)
+                self._append_concept_transition_message(
+                    previous_label=previous_label,
+                    automatic=True,
+                )
+        except Exception:
+            async with self:
+                self._append_concept_transition_message(
+                    previous_label=previous_label,
+                    automatic=True,
+                )
+
+    def _plan_next_question(
+        self, turn: TurnInput, cumulative_diagnosis: DiagnosisResponse
+    ) -> tuple[QuestionLevel, PolicyPreview | None, PolicyPreview | None]:
+        """Choose the next question level and a level transition or repair policy.
+
+        Returns the question level, the level transition policy and the level
+        repair policy. At most one of the two policies is set.
+        """
+        next_question_level = choose_question_level(
+            cumulative_diagnosis,
+            self._level_status,
+            current_question_level=turn.current_question_level,  # type: ignore[arg-type]
+        )
+        use_level_transition_policy = should_use_level_transition_policy(
+            previous_level_status=turn.previous_level_status,
+            current_level_status=self._level_status,
+            current_question_level=turn.current_question_level,
+            next_question_level=next_question_level,
+        )
+        level_transition_policy_preview = (
+            policy_preview_for_next_level(
+                concept_label=turn.concept_label,
+                concept_description=turn.concept_description,
+                next_question_level=next_question_level,
+            )
+            if use_level_transition_policy
+            else None
+        )
+        level_repair_policy_preview = (
+            None
+            if level_transition_policy_preview is not None
+            else policy_preview_for_level_repair(
+                diagnosis=cumulative_diagnosis,
+                concept_label=turn.concept_label,
+                concept_description=turn.concept_description,
+                question_level=turn.current_question_level,
+            )
+        )
+        return (
+            next_question_level,
+            level_transition_policy_preview,
+            level_repair_policy_preview,
+        )
+
+    async def _generate_tutor_turn(
+        self,
+        turn: TurnInput,
+        cumulative_diagnosis: DiagnosisResponse,
+        policy_preview: PolicyPreview,
+        question_level: QuestionLevel,
+        *,
+        level_transition: bool,
+    ) -> TutorTurnResponse:
+        """Generate the tutor reply, falling back to a safe reply if that fails."""
+        try:
+            if level_transition:
                 tutor_turn = await run_level_transition_question_generation(
-                    concept_label=concept_label,
-                    concept_description=concept_description,
-                    core_points=core_points,
+                    concept_label=turn.concept_label,
+                    concept_description=turn.concept_description,
+                    core_points=turn.core_points,
                     policy_preview=policy_preview,
-                    next_question_level=next_question_level,
-                    cumulative_evidence_summary=cumulative_evidence_summary,
-                    current_question=current_question,
-                    student_answer=message,
+                    next_question_level=question_level,
+                    cumulative_evidence_summary=turn.cumulative_evidence_summary,
+                    current_question=turn.current_question,
+                    student_answer=turn.message,
                 )
             else:
                 tutor_turn = await run_tutor_turn_generation(
-                    concept_label=concept_label,
-                    concept_description=concept_description,
-                    core_points=core_points,
-                    misconceptions=misconceptions,
+                    concept_label=turn.concept_label,
+                    concept_description=turn.concept_description,
+                    core_points=turn.core_points,
+                    misconceptions=turn.misconceptions,
                     diagnosis=cumulative_diagnosis,
                     policy_preview=policy_preview,
-                    question_level=next_question_level,
-                    cumulative_evidence_summary=cumulative_evidence_summary,
-                    current_question=current_question,
-                    student_answer=message,
+                    question_level=question_level,
+                    cumulative_evidence_summary=turn.cumulative_evidence_summary,
+                    current_question=turn.current_question,
+                    student_answer=turn.message,
                 )
             async with self:
                 self._save_conversation_to_db(tokens_to_add=tutor_turn.tokens_used)
-            if tutor_turn_reveals_answer(tutor_turn, core_points=core_points):
-                try:
-                    repaired_turn = await repair_leaky_tutor_turn(
-                        concept_label=concept_label,
-                        concept_description=concept_description,
-                        core_points=core_points,
-                        policy_preview=policy_preview,
-                        leaky_tutor_turn=tutor_turn,
-                        question_level=next_question_level,
-                    )
-                    async with self:
-                        self._save_conversation_to_db(
-                            tokens_to_add=repaired_turn.tokens_used
-                        )
-                    if tutor_turn_reveals_answer(
-                        repaired_turn, core_points=core_points
-                    ):
-                        tutor_turn = safe_fallback_tutor_turn(
-                            diagnosis=cumulative_diagnosis,
-                            policy_preview=policy_preview,
-                            question_level=next_question_level,
-                        )
-                    else:
-                        tutor_turn = repaired_turn
-                except Exception as exc:
-                    async with self:
-                        self._save_conversation_to_db(
-                            tokens_to_add=tokens_used_from_exception(exc)
-                        )
-                    tutor_turn = safe_fallback_tutor_turn(
-                        diagnosis=cumulative_diagnosis,
-                        policy_preview=policy_preview,
-                        question_level=next_question_level,
-                    )
+            if tutor_turn_reveals_answer(tutor_turn, core_points=turn.core_points):
+                tutor_turn = await self._replace_leaky_tutor_turn(
+                    turn,
+                    cumulative_diagnosis,
+                    policy_preview,
+                    question_level,
+                    tutor_turn,
+                )
         except Exception as exc:
             async with self:
                 self._save_conversation_to_db(
@@ -1733,61 +1796,65 @@ class BetaAIChatState(SessionState):
             tutor_turn = safe_fallback_tutor_turn(
                 diagnosis=cumulative_diagnosis,
                 policy_preview=policy_preview,
-                question_level=next_question_level,
+                question_level=question_level,
             )
-        try:
-            trace = build_diagnosis_trace(
-                exercise_title=exercise_title,
-                concept_label=concept_label,
-                concept_description=concept_description,
-                student_answer=message,
-                diagnosis=cumulative_diagnosis,
-                llm_suggested_pattern=validation_result.llm_suggested_pattern,
-                validation_errors=validation_result.errors,
-                validation_warnings=validation_result.warnings,
-                policy_preview=policy_preview,
-            )
-            trace_entry = trace.model_dump()
-            trace_entry["latest_turn_diagnosis"] = (
-                validation_result.diagnosis.model_dump()
-            )
-            trace_entry["cumulative_diagnosis"] = cumulative_diagnosis.model_dump()
-            trace_entry["cumulative_covered_core_point_ids"] = (
-                cumulative_diagnosis.covered_core_point_ids
-            )
-            trace_entry["cumulative_missing_core_point_ids"] = (
-                cumulative_diagnosis.missing_core_point_ids
-            )
-            trace_entry["policy_based_on"] = "cumulative_concept_evidence"
-            trace_entry["current_question"] = current_question
-            trace_entry["current_question_level"] = current_question_level
-            trace_entry["current_focus_core_point_id"] = current_focus_core_point_id
-            trace_entry["generated_tutor_turn"] = tutor_turn.model_dump()
-            trace_entry["level_status"] = self._level_status
-            trace_entry["active_misconceptions"] = self._active_misconceptions
-            trace_entry["resolved_misconceptions"] = self._resolved_misconceptions
+        return tutor_turn
 
+    async def _replace_leaky_tutor_turn(
+        self,
+        turn: TurnInput,
+        cumulative_diagnosis: DiagnosisResponse,
+        policy_preview: PolicyPreview,
+        question_level: QuestionLevel,
+        leaky_tutor_turn: TutorTurnResponse,
+    ) -> TutorTurnResponse:
+        """Rewrite a tutor reply that reveals the answer, or use a safe fallback."""
+        try:
+            repaired_turn = await repair_leaky_tutor_turn(
+                concept_label=turn.concept_label,
+                concept_description=turn.concept_description,
+                core_points=turn.core_points,
+                policy_preview=policy_preview,
+                leaky_tutor_turn=leaky_tutor_turn,
+                question_level=question_level,
+            )
             async with self:
-                self._append_tutor_turn_message(tutor_turn)
-                self.last_diagnosis_pattern = cumulative_diagnosis.diagnosis_pattern
-                self.last_policy_action = policy_preview.action
-                self.last_policy_rule_id = policy_preview.rule_id
-                self.last_trace_json = trace_log_json(trace_entry)
-                self._save_conversation_and_trace(
-                    trace_entry, beta_concept_id=concept_id
+                self._save_conversation_to_db(tokens_to_add=repaired_turn.tokens_used)
+            if tutor_turn_reveals_answer(repaired_turn, core_points=turn.core_points):
+                return safe_fallback_tutor_turn(
+                    diagnosis=cumulative_diagnosis,
+                    policy_preview=policy_preview,
+                    question_level=question_level,
                 )
-                self.running_diagnosis = False
+            return repaired_turn
         except Exception as exc:
             async with self:
-                self._finish_with_processing_error()
-            yield rx.toast.error(
-                description=BT.beta_ai_processing_failed(
-                    self.language, "tutor_response", exc
-                ),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
+                self._save_conversation_to_db(
+                    tokens_to_add=tokens_used_from_exception(exc)
+                )
+            return safe_fallback_tutor_turn(
+                diagnosis=cumulative_diagnosis,
+                policy_preview=policy_preview,
+                question_level=question_level,
             )
+
+    def _record_finished_turn(
+        self,
+        trace_entry: dict,
+        cumulative_diagnosis: DiagnosisResponse,
+        policy_preview: PolicyPreview,
+        concept_id: int,
+    ) -> None:
+        """Show the turn's diagnosis details and save conversation and trace.
+
+        Must be called while holding the state lock.
+        """
+        self.last_diagnosis_pattern = cumulative_diagnosis.diagnosis_pattern
+        self.last_policy_action = policy_preview.action
+        self.last_policy_rule_id = policy_preview.rule_id
+        self.last_trace_json = trace_log_json(trace_entry)
+        self._save_conversation_and_trace(trace_entry, beta_concept_id=concept_id)
+        self.running_diagnosis = False
 
 
 def trace_log_json(trace: dict) -> str:
