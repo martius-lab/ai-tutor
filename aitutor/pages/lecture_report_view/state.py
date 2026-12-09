@@ -105,32 +105,32 @@ class LectureReportViewState(SessionState):
             # This ensures the conversation shown is exactly as it was when reported
             conversation_data = report.conversation_snapshot
 
-            self.beta_messages = []
-            if report.exercise_type == "beta" and report.beta_exercise_id is not None:
-                result = session.exec(
-                    select(BetaExerciseResult).where(
-                        BetaExerciseResult.beta_exercise_id == report.beta_exercise_id,
-                        BetaExerciseResult.userinfo_id == report.userinfo_id,
-                    )
-                ).one_or_none()
+            if report.exercise_type == "beta":
+                # After the exercise was deleted, there are no traces anymore, but
+                # the reported conversation is still shown.
+                result = None
+                if report.beta_exercise_id is not None:
+                    result = session.exec(
+                        select(BetaExerciseResult).where(
+                            BetaExerciseResult.beta_exercise_id
+                            == report.beta_exercise_id,
+                            BetaExerciseResult.userinfo_id == report.userinfo_id,
+                        )
+                    ).one_or_none()
                 self.beta_messages = evaluated_messages(
                     session, result, conversation_data
                 )
-
-            self.messages = []
-            for msg in conversation_data:
-                role_value = msg.get("role", "")
-                if self.exercise_type == "beta":
-                    role_value = "user" if role_value == "student" else "assistant"
-                if role_value == Role.SYSTEM.value:
-                    continue
-                self.messages.append(
+                self.messages = []
+            else:
+                self.beta_messages = []
+                self.messages = [
                     ChatMessage(
-                        role=Role(role_value),
-                        message=msg.get("content", ""),
+                        role=Role(msg["role"]),
+                        message=msg["content"],
                         check_passed=msg.get("check_passed", False),
                     )
-                )
+                    for msg in conversation_data
+                ]
 
     @rx.event
     @state_require_lecture_role(LectureRole.TUTOR)
