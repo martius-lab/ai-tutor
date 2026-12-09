@@ -1,10 +1,7 @@
 """State for the tutor Beta AI finished view."""
 
-from typing import cast
-
 import reflex as rx
 from reflex_local_auth import LocalUser
-from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import select
 
 from aitutor import routes
@@ -42,51 +39,26 @@ class BetaAIFinishedViewTutorState(SessionState):
             )
             url_user_id = self._get_route_param_or_error("url_user_id", dtype=int)
         except KeyError, ValueError:
-            yield rx.redirect(routes.NOT_FOUND)
-            return
+            return rx.redirect(routes.NOT_FOUND)
 
         with rx.session() as session:
             result = session.exec(
-                select(
-                    BetaExercise,
-                    LocalUser.username,
-                    BetaExerciseResult,
-                )
-                .select_from(BetaExerciseResult)
-                .join(
-                    BetaExercise,
-                    cast(
-                        ColumnElement[bool],
-                        BetaExercise.id == BetaExerciseResult.beta_exercise_id,
-                    ),
-                )
-                .join(
-                    UserInfo,
-                    cast(
-                        ColumnElement[bool],
-                        UserInfo.id == BetaExerciseResult.userinfo_id,
-                    ),
-                )
-                .join(
-                    LocalUser,
-                    cast(ColumnElement[bool], LocalUser.id == UserInfo.user_id),
-                )
+                select(BetaExercise, LocalUser.username, BetaExerciseResult)
+                .join(BetaExerciseResult)
+                .join(UserInfo)
+                .join(LocalUser)
                 .where(
                     BetaExercise.id == beta_exercise_id,
+                    BetaExercise.lecture_id == lecture_id,
                     LocalUser.id == url_user_id,
                     BetaExerciseResult.submit_time_stamp != None,
                 )
             ).one_or_none()
             if result is None:
-                yield rx.redirect(routes.NOT_FOUND)
-                return
+                return rx.redirect(routes.NOT_FOUND)
             exercise, username, exercise_result = result
-            if exercise.lecture_id != lecture_id:
-                yield rx.redirect(routes.NOT_FOUND)
-                return
             if not self._user_may_view_submission(exercise):
-                yield rx.redirect(routes.MY_LECTURES)
-                return
+                return rx.redirect(routes.NOT_FOUND)
             self.exercise_title = exercise.title
             self.current_lecture_id = exercise.lecture_id
             self.username = username

@@ -140,7 +140,7 @@ def test_tutor_finished_view_reuses_queried_result_and_submitted_snapshot(monkey
         _user_may_view_submission=Mock(return_value=True),
     )
     on_load = inspect.unwrap(tutor_finished.BetaAIFinishedViewTutorState.on_load.fn)
-    assert list(on_load(state)) == []
+    assert on_load(state) is None
     evaluate.assert_called_once_with(session, result, result.finished_conversation)
     session.get.assert_not_called()
     assert state.exercise_title == "Test"
