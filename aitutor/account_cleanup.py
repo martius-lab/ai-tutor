@@ -9,7 +9,8 @@ from reflex_local_auth.user import LocalUser
 from sqlmodel import Session, select
 
 from aitutor.global_vars import TIME_ZONE, UNVERIFIED_ACCOUNT_RETENTION
-from aitutor.models import LectureRole, LinkUserLecture, UserInfo, VerificationToken
+from aitutor.models import UserInfo, VerificationToken
+from aitutor.utilities.accounts import is_sole_owner_of_a_lecture
 
 
 def _reference_time(now: datetime | None) -> datetime:
@@ -126,7 +127,7 @@ def delete_unverified_accounts(
             created_at=user_info.created_at,
         )
 
-        if _is_sole_owner_of_a_lecture(session, local_user.id):
+        if is_sole_owner_of_a_lecture(session, local_user.id):
             result.skipped_sole_lecture_owner.append(summary)
             continue
 
@@ -134,29 +135,6 @@ def delete_unverified_accounts(
         result.deleted.append(summary)
 
     return result
-
-
-def _is_sole_owner_of_a_lecture(session: Session, user_id: int) -> bool:
-    """Check whether the user is the only owner of at least one lecture."""
-    owner_links = session.exec(
-        select(LinkUserLecture).where(
-            LinkUserLecture.user_id == user_id,
-            LinkUserLecture.role == LectureRole.OWNER,
-        )
-    ).all()
-
-    for owner_link in owner_links:
-        other_owner = session.exec(
-            select(LinkUserLecture).where(
-                LinkUserLecture.lecture_id == owner_link.lecture_id,
-                LinkUserLecture.user_id != user_id,
-                LinkUserLecture.role == LectureRole.OWNER,
-            )
-        ).first()
-        if other_owner is None:
-            return True
-
-    return False
 
 
 def _delete_account(session: Session, local_user: LocalUser):
