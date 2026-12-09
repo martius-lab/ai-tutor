@@ -199,11 +199,6 @@ class BetaAIChatState(SessionState):
 
         with rx.session() as session:
             self.token_limit = max(1, get_config().exercise_token_limit)
-            exercise = session.get(BetaExercise, beta_exercise_id)
-            if exercise is None or exercise.lecture_id != lecture_id:
-                yield rx.redirect(routes.NOT_FOUND)
-                return
-
             if (
                 self.authenticated_user is None
                 or self.authenticated_user.id is None
@@ -215,6 +210,11 @@ class BetaAIChatState(SessionState):
                 )
             ):
                 yield rx.redirect(routes.MY_LECTURES)
+                return
+
+            exercise = session.get(BetaExercise, beta_exercise_id)
+            if exercise is None or exercise.lecture_id != lecture_id:
+                yield rx.redirect(routes.NOT_FOUND)
                 return
 
             if not beta_exercise_is_accessible(
