@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -23,10 +24,10 @@ from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+import reflex as rx
 from openai import AsyncOpenAI, OpenAIError
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, select
 
 from aitutor.beta_ai.diagnosis import (
     run_llm_diagnosis,
@@ -913,8 +914,7 @@ def render_markdown(
 
 async def run_simulation(args: argparse.Namespace) -> None:
     """Run one persona simulation and write incremental outputs."""
-    engine = create_engine(args.db_url)
-    with Session(engine) as session:
+    with rx.session() as session:
         exercise = (
             session.get(BetaExercise, args.exercise_id)
             if args.exercise_id is not None
@@ -1097,9 +1097,10 @@ def positive_int(value: str) -> int:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse simulation CLI arguments."""
     parser = argparse.ArgumentParser(description=__doc__)
-    database = parser.add_mutually_exclusive_group()
-    database.add_argument("--db", help="SQLite file (legacy option).")
-    database.add_argument("--db-url", help="Database URL; default: app configuration.")
+    parser.add_argument(
+        "--db-url",
+        help="Database URL to use instead of the one configured in rxconfig.py.",
+    )
     exercise = parser.add_mutually_exclusive_group()
     exercise.add_argument(
         "--title", help="Exact or unambiguous partial exercise title."
@@ -1138,27 +1139,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> int:
     """Run the CLI with actionable errors and no database mutations."""
-    import reflex as rx
-
     args = parse_args()
-    args.db_url = (
-        args.db_url
-        or (f"sqlite:///{Path(args.db).resolve()}" if args.db else None)
-        or rx.config.get_config().db_url
-    )
+    if args.db_url:
+        # Reflex reads its config on first use, so this also applies to the shared
+        # Level AI helpers.
+        os.environ["REFLEX_DB_URL"] = args.db_url
     try:
-        if not args.db_url:
-            raise ValueError("No database configured. Use --db-url or --db.")
-        url = make_url(args.db_url)
-        if (
-            url.get_backend_name() == "sqlite"
-            and url.database != ":memory:"
-            and (not url.database or not Path(url.database).is_file())
-        ):
-            raise ValueError("SQLite database does not exist; check --db/--db-url.")
-        print(f"Database: {url.render_as_string(hide_password=True)}")
-        if args.list_exercises:
-            with Session(create_engine(args.db_url)) as session:
+        with rx.session() as session:
+            url = session.get_bind().engine.url
+            print(f"Database: {url.render_as_string(hide_password=True)}")
+            if args.list_exercises:
                 exercises = session.exec(
                     select(BetaExercise).order_by(BetaExercise.id)  # type: ignore[arg-type]
                 )
@@ -1167,7 +1157,7 @@ def main() -> int:
                     print(f"{exercise.id}: {exercise.title}")
                 if not rows:
                     print("No Level AI exercises found.")
-            return 0
+                return 0
         asyncio.run(run_batch(args) if args.personas else run_simulation(args))
         return 0
     except KeyboardInterrupt:
