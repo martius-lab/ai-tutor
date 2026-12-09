@@ -3,17 +3,18 @@
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import reflex as rx
-from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from aitutor import routes
+from aitutor.auth.protection import state_require_lecture_role, state_require_permission
 from aitutor.auth.state import SessionState
-from aitutor.global_vars import TIME_ZONE
+from aitutor.global_vars import TIME_FORMAT, TIME_ZONE
 from aitutor.language_state import BackendTranslations as BT
 from aitutor.models import (
     BetaExercise,
@@ -21,12 +22,16 @@ from aitutor.models import (
     BetaExerciseTraceLog,
     GlobalPermission,
     Lecture,
+    LectureRole,
     UserInfo,
 )
 from aitutor.utilities.lecture_permissions import user_may_view_lecture_submissions
 
+FILENAME_TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
 
-class TraceLogRow(BaseModel):
+
+@dataclass
+class TraceLogRow:
     """Simple DTO for rendering trace log rows in Reflex."""
 
     beta_exercise_result_id: int
@@ -42,25 +47,30 @@ def _pretty_json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, default=str)
 
 
+def _in_project_time_zone(value: datetime) -> datetime:
+    """Convert aware datetimes to the project timezone; keep naive ones as they are."""
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(ZoneInfo(TIME_ZONE))
+
+
 def _format_datetime(value: datetime | None) -> str:
     """Format optional datetimes for display in the project timezone."""
     if value is None:
         return ""
-    if value.tzinfo is None:
-        return value.strftime("%d.%m.%Y, %H:%M:%S")
-    return value.astimezone(ZoneInfo(TIME_ZONE)).strftime("%d.%m.%Y, %H:%M:%S")
+    return _in_project_time_zone(value).strftime(TIME_FORMAT)
 
 
 def _filename_timestamp(value: datetime | None = None) -> str:
     """Return a sortable timestamp suitable for filenames."""
     value = value or datetime.now(ZoneInfo(TIME_ZONE))
-    if value.tzinfo is None:
-        return value.strftime("%Y-%m-%d_%H-%M-%S")
-    return value.astimezone(ZoneInfo(TIME_ZONE)).strftime("%Y-%m-%d_%H-%M-%S")
+    return _in_project_time_zone(value).strftime(FILENAME_TIMESTAMP_FORMAT)
 
 
 def _safe_filename_part(value: str | None, fallback: str = "unknown") -> str:
     """Return a lowercase, filesystem-friendly filename segment."""
+    # Split accented letters into letter and accent, so that the ASCII encoding
+    # below keeps the letter ("Müller" -> "muller" instead of "m-ller").
     normalized = unicodedata.normalize("NFKD", value or "")
     ascii_value = normalized.encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", ascii_value).strip("-").lower()
@@ -79,19 +89,13 @@ def trace_result_ids_statement(lecture_id: int | None):
     """Select traced results across lectures, or limit the query to one lecture."""
     statement = (
         select(BetaExerciseTraceLog.beta_exercise_result_id)
-        .join(
-            BetaExerciseResult,
-            col(BetaExerciseTraceLog.beta_exercise_result_id)
-            == col(BetaExerciseResult.id),
-        )
-        .join(
-            BetaExercise,
-            col(BetaExerciseResult.beta_exercise_id) == col(BetaExercise.id),
-        )
+        .join(BetaExerciseResult)
+        .where(BetaExerciseResult.analysis_allowed == True)  # noqa: E712
     )
     if lecture_id is not None:
-        statement = statement.where(BetaExercise.lecture_id == lecture_id)
-    statement = statement.where(BetaExerciseResult.analysis_allowed == True)  # noqa: E712
+        statement = statement.join(BetaExercise).where(
+            BetaExercise.lecture_id == lecture_id
+        )
     return statement.group_by(
         col(BetaExerciseTraceLog.beta_exercise_result_id)
     ).order_by(func.max(BetaExerciseTraceLog.created_at).desc())
@@ -113,21 +117,26 @@ class BetaAITraceLogsState(SessionState):
     selected_policy_basis: str = ""
 
     @rx.event
-    def on_load(self):
-        """Initialize the trace log inspector."""
-        self.current_lecture_id = None
-        self.trace_rows = []
-        self.clear_selection()
-        if not self._can_access_route():
-            return rx.redirect(routes.NOT_FOUND)
-        self._global_load()
+    @state_require_lecture_role(LectureRole.TUTOR)
+    def on_load_lecture(self):
+        """Initialize the inspector for the traces of one lecture."""
         lecture_id = self._route_lecture_id()
+        assert lecture_id is not None
+        with rx.session() as session:
+            if session.get(Lecture, lecture_id) is None:
+                return rx.redirect(routes.NOT_FOUND)
+        self._load_page(lecture_id)
 
-        if lecture_id is not None:
-            with rx.session() as session:
-                if session.get(Lecture, lecture_id) is None:
-                    return rx.redirect(routes.NOT_FOUND)
+    @rx.event
+    @state_require_permission(GlobalPermission.ADMIN)
+    def on_load_global(self):
+        """Initialize the inspector for the traces of all lectures."""
+        self._load_page(lecture_id=None)
 
+    def _load_page(self, lecture_id: int | None):
+        """Reset the inspector and load the overview of the given lecture or all."""
+        self._global_load()
+        self.clear_selection()
         self.current_lecture_id = lecture_id
         self.load_trace_logs()
 
@@ -138,8 +147,7 @@ class BetaAITraceLogsState(SessionState):
 
     def _route_lecture_id(self) -> int | None:
         """None represents the global (no lecture ID) route."""
-        value = self._get_route_param_or_default("lecture_id", default=None)
-        return int(value) if value is not None else None
+        return self._get_route_param_or_default("lecture_id", default=None, dtype=int)
 
     def _can_access_route(self) -> bool:
         """Check permissions for the current URL, never for a stored state ID."""
@@ -167,11 +175,8 @@ class BetaAITraceLogsState(SessionState):
 
     def _result_belongs_to_route(self, beta_result: BetaExerciseResult) -> bool:
         """Check the related exercise against the URL's lecture context."""
-        exercise = beta_result.beta_exercise
         lecture_id = self._route_lecture_id()
-        return exercise is not None and (
-            lecture_id is None or exercise.lecture_id == lecture_id
-        )
+        return lecture_id is None or beta_result.beta_exercise.lecture_id == lecture_id
 
     def _trace_logs_for_result(
         self, session: Session, beta_exercise_result_id: int
@@ -214,8 +219,6 @@ class BetaAITraceLogsState(SessionState):
         if not self._result_belongs_to_route(beta_result):
             return None
         exercise = beta_result.beta_exercise
-        if exercise is None:
-            return None
         lecture = exercise.lecture
         userinfo = beta_result.userinfo
         latest_trace_log = trace_logs[-1]
@@ -313,7 +316,7 @@ class BetaAITraceLogsState(SessionState):
     ) -> dict:
         """Build a copy/export payload for one Beta AI exercise result."""
         exercise = beta_result.beta_exercise
-        lecture = exercise.lecture if exercise else None
+        lecture = exercise.lecture
         userinfo = beta_result.userinfo
         trace_history = [trace_log.trace_entry for trace_log in trace_logs]
         latest_trace = trace_history[-1] if trace_history else {}
@@ -322,9 +325,7 @@ class BetaAITraceLogsState(SessionState):
             "beta_exercise_result_id": beta_result.id,
             "beta_exercise_id": beta_result.beta_exercise_id,
             "lecture_name": lecture.lecture_name if lecture else "",
-            "exercise_title": exercise.title
-            if exercise
-            else BT.beta_ai_deleted_exercise(self.language),
+            "exercise_title": exercise.title,
             "user": _username_for_userinfo(userinfo, self.language),
             "conversation": beta_result.conversation_text,
             "trace_count": len(trace_logs),

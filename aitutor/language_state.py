@@ -2906,10 +2906,6 @@ class BackendTranslations:
         return translate(language, de="Unbekannter Benutzer", en="Unknown user")
 
     @staticmethod
-    def beta_ai_deleted_exercise(language: Language) -> str:
-        return translate(language, de="<gelöschte Übung>", en="<deleted exercise>")
-
-    @staticmethod
     def beta_ai_unnamed_file(language: Language) -> str:
         return translate(language, de="<unbenannte Datei>", en="<unnamed file>")
 

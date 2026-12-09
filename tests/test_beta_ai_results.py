@@ -164,18 +164,14 @@ def test_combined_token_totals_keep_users_and_exercise_types():
     ]
 
 
-def test_trace_row_requires_analysis_consent_and_existing_exercise():
+def test_trace_row_requires_analysis_consent():
     session = Mock()
     state = Mock(
         spec=BetaAITraceLogsState,
         _trace_logs_for_result=Mock(return_value=[SimpleNamespace()]),
         _result_belongs_to_route=Mock(return_value=True),
     )
-    for result in (
-        None,
-        SimpleNamespace(analysis_allowed=False),
-        SimpleNamespace(analysis_allowed=True, beta_exercise=None),
-    ):
+    for result in (None, SimpleNamespace(analysis_allowed=False)):
         session.get.return_value = result
         assert BetaAITraceLogsState._trace_row_for_result(state, session, 1) is None
 

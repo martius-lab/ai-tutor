@@ -428,7 +428,7 @@ class BetaExerciseResult(SQLModel, table=True):
     userinfo_id: int = Field(foreign_key="userinfo.id", ondelete="CASCADE")
 
     # ORM relationships
-    beta_exercise: Optional[BetaExercise] = Relationship()
+    beta_exercise: BetaExercise = Relationship()
     userinfo: UserInfo = Relationship()
 
     def __repr__(self):
