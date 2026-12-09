@@ -132,7 +132,7 @@ class LectureOverviewState(SessionState):
                     col(BetaExercise.is_hidden).is_(False),
                     or_(
                         BetaExercise.deadline == None,
-                        col(BetaExercise.deadline) > now,
+                        col(BetaExercise.deadline) > now.replace(tzinfo=None),
                     ),
                 )
             )

@@ -122,7 +122,7 @@ def build_home_beta_exercises_statement(
             col(BetaExercise.is_hidden).is_(False),
             or_(
                 BetaExercise.deadline == None,
-                col(BetaExercise.deadline) > now,
+                col(BetaExercise.deadline) > now.replace(tzinfo=None),
             ),
         )
     )
