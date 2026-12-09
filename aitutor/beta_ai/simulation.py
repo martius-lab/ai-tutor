@@ -214,8 +214,7 @@ def load_concept_bundles(session: Session, exercise_id: int) -> list[ConceptBund
     )
     bundles: list[ConceptBundle] = []
     for concept in concepts:
-        if concept.id is None:
-            continue
+        assert concept.id is not None
         core_points = list(
             session.exec(
                 select(BetaCorePoint)
@@ -922,8 +921,7 @@ async def run_simulation(args: argparse.Namespace) -> None:
         )
         if exercise is None:
             raise ValueError(f"No Level AI exercise with ID {args.exercise_id}.")
-        if exercise.id is None:
-            raise ValueError("Exercise has no id.")
+        assert exercise.id is not None
         bundles = load_concept_bundles(session, exercise.id)
 
     if args.max_concepts is not None:
