@@ -27,7 +27,7 @@ from aitutor.utilities.filtering_components import FilterMixin
 from aitutor.utilities.helper_functions import deadline_sort_key
 from aitutor.utilities.lecture_permissions import (
     user_may_view_lecture,
-    user_may_view_lecture_submissions,
+    user_may_view_lecture_hidden_exercises,
 )
 
 
@@ -198,13 +198,13 @@ class LectureExercisesState(FilterMixin, SessionState):
         )
 
         # Don't load hidden exercises for students
-        can_preview = user_may_view_lecture_submissions(
+        show_hidden_exercises = user_may_view_lecture_hidden_exercises(
             session,
             user_id=user.id,
             global_permissions=self.global_permissions,
             lecture_id=self._lecture_id,
         )
-        if not can_preview:
+        if not show_hidden_exercises:
             stmt = stmt.where(Exercise.is_hidden == False)  # noqa: E712
 
         # filtering logic
@@ -243,7 +243,7 @@ class LectureExercisesState(FilterMixin, SessionState):
         return [
             self._alpha_exercise_card(exercise, result)
             for exercise, result in exercises_with_result
-            if can_preview or exercise.is_started
+            if show_hidden_exercises or exercise.is_started
         ]
 
     def _alpha_exercise_card(
@@ -288,13 +288,13 @@ class LectureExercisesState(FilterMixin, SessionState):
             .where(BetaExercise.lecture_id == self._lecture_id)
         )
 
-        can_preview = user_may_view_lecture_submissions(
+        show_hidden_exercises = user_may_view_lecture_hidden_exercises(
             session,
             user_id=user.id,
             global_permissions=self.global_permissions,
             lecture_id=self._lecture_id,
         )
-        if not can_preview:
+        if not show_hidden_exercises:
             stmt = stmt.where(BetaExercise.is_hidden == False)  # noqa: E712
 
         for key, value in self.search_values:
@@ -319,7 +319,7 @@ class LectureExercisesState(FilterMixin, SessionState):
         cards = []
         for exercise, result in session.exec(stmt).all():
             assert exercise.id is not None, "Persisted Beta AI exercise has no ID."
-            if not can_preview and not exercise.is_started:
+            if not show_hidden_exercises and not exercise.is_started:
                 continue
             cards.append(
                 ExerciseCard(
