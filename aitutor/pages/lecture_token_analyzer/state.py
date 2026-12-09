@@ -2,11 +2,9 @@
 
 from dataclasses import dataclass
 from math import floor, log10
-from typing import cast
 
 import reflex as rx
-from sqlalchemy.sql.elements import ColumnElement
-from sqlmodel import func, select
+from sqlmodel import func, select, union
 
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
@@ -282,38 +280,25 @@ class LectureTokenAnalyzerState(SessionState):
             return
 
         with rx.session() as session:
-            standard_users = session.exec(
+            standard_users_stmt = (
                 select(LocalUser.username)
                 .select_from(LocalUser)
                 .join(UserInfo)
                 .join(ExerciseResult)
                 .join(Exercise)
                 .where(Exercise.lecture_id == self.current_lecture_id)
-                .distinct()
-                .order_by(LocalUser.username)
-            ).all()
-            beta_users = session.exec(
+            )
+            beta_users_stmt = (
                 select(LocalUser.username)
                 .select_from(LocalUser)
                 .join(UserInfo)
-                .join(
-                    BetaExerciseResult,
-                    cast(
-                        ColumnElement[bool],
-                        BetaExerciseResult.userinfo_id == UserInfo.id,
-                    ),
-                )
-                .join(
-                    BetaExercise,
-                    cast(
-                        ColumnElement[bool],
-                        BetaExercise.id == BetaExerciseResult.beta_exercise_id,
-                    ),
-                )
+                .join(BetaExerciseResult)
+                .join(BetaExercise)
                 .where(BetaExercise.lecture_id == self.current_lecture_id)
-                .distinct()
+            )
+            users = session.scalars(
+                union(standard_users_stmt, beta_users_stmt).order_by(LocalUser.username)
             ).all()
-            users = sorted(set(standard_users) | set(beta_users), key=str.lower)
             self.user_options = [ALL_USERS_OPTION, *users]
 
     @rx.event
@@ -369,20 +354,8 @@ class LectureTokenAnalyzerState(SessionState):
                     select(LocalUser.username, beta_total)
                     .select_from(LocalUser)
                     .join(UserInfo)
-                    .join(
-                        BetaExerciseResult,
-                        cast(
-                            ColumnElement[bool],
-                            BetaExerciseResult.userinfo_id == UserInfo.id,
-                        ),
-                    )
-                    .join(
-                        BetaExercise,
-                        cast(
-                            ColumnElement[bool],
-                            BetaExercise.id == BetaExerciseResult.beta_exercise_id,
-                        ),
-                    )
+                    .join(BetaExerciseResult)
+                    .join(BetaExercise)
                     .where(BetaExercise.lecture_id == self.current_lecture_id)
                     .group_by(LocalUser.username)
                 )
@@ -434,13 +407,7 @@ class LectureTokenAnalyzerState(SessionState):
                 select(BetaExercise.title, beta_total)
                 .select_from(BetaExercise)
                 .join(BetaExerciseResult)
-                .join(
-                    UserInfo,
-                    cast(
-                        ColumnElement[bool],
-                        UserInfo.id == BetaExerciseResult.userinfo_id,
-                    ),
-                )
+                .join(UserInfo)
                 .join(LocalUser)
                 .where(BetaExercise.lecture_id == self.current_lecture_id)
                 .group_by(BetaExercise.title)

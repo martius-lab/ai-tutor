@@ -4,14 +4,15 @@ from collections.abc import Sequence
 from datetime import datetime
 
 import reflex as rx
+from reflex_components_radix.themes.base import LiteralAccentColor
 
 from aitutor.components import tag_components
 from aitutor.components.dialogs import destructive_confirm
+from aitutor.components.forms import form_label
 from aitutor.components.level_ai_badge import level_ai_badge
 from aitutor.global_vars import (
     MOMENT_DATE_FORMAT,
     MOMENT_DEADLINE_FORMAT,
-    SEARCH_TAG_KEY,
     TIME_ZONE,
 )
 from aitutor.language_state import LanguageState
@@ -33,6 +34,7 @@ from aitutor.pages.lecture_manage_exercises.state import (
 from aitutor.pages.lecture_manage_exercises.state import (
     LectureManageTagsState as ManageTagsState,
 )
+from aitutor.search.state import SEARCH_INPUT_NAME, SearchKey
 from aitutor.utilities.helper_functions import truncate_text_reflex_var
 
 
@@ -102,9 +104,11 @@ def edit_tags_button() -> rx.Component:
     return rx.dialog.root(
         rx.dialog.trigger(
             rx.button(
-                rx.icon("tags"),
-                rx.text(LanguageState.edit_tags, size="3"),
-                variant="outline",
+                rx.icon("tags", size=16),
+                LanguageState.edit_tags,
+                size="2",
+                radius="large",
+                variant="soft",
                 _hover={"cursor": "pointer"},
                 type="button",
             )
@@ -240,8 +244,8 @@ def show_exercise(exercise: Exercise):
                     lambda tag: rx.badge(
                         tag.name,
                         variant="soft",
-                        on_click=ManageExercisesState.add_search_value(
-                            {"search_value": f'{SEARCH_TAG_KEY}:"{tag.name}"'}
+                        on_click=ManageExercisesState.add_search_term(
+                            {SEARCH_INPUT_NAME: f'{SearchKey.TAG}:"{tag.name}"'}
                         ),
                         _hover={"cursor": "pointer"},
                     ),
@@ -308,8 +312,8 @@ def show_beta_exercise(exercise: BetaExercise):
                     lambda tag: rx.badge(
                         tag.name,
                         variant="soft",
-                        on_click=ManageExercisesState.add_search_value(
-                            {"search_value": f'{SEARCH_TAG_KEY}:"{tag.name}"'}
+                        on_click=ManageExercisesState.add_search_term(
+                            {SEARCH_INPUT_NAME: f'{SearchKey.TAG}:"{tag.name}"'}
                         ),
                         _hover={"cursor": "pointer"},
                     ),
@@ -413,8 +417,6 @@ def exercise_table():
                 variant="surface",
                 size="3",
                 width="100%",
-                overflow_y="auto",
-                max_height="66vh",
             ),
             edit_exercise_dialog(),
             add_exercise_dialog(),
@@ -457,15 +459,13 @@ def add_exercise_button() -> rx.Component:
     return rx.dialog.root(
         rx.dialog.trigger(
             rx.button(
-                rx.icon("file-plus"),
-                rx.desktop_only(
-                    rx.text(LanguageState.add_exercise, size="3"),
-                ),
-                rx.mobile_and_tablet(
-                    rx.text(LanguageState.add, size="3"),
-                ),
+                rx.icon("plus", size=16),
+                rx.desktop_only(LanguageState.add_exercise),
+                rx.mobile_and_tablet(LanguageState.add),
+                size="2",
                 _hover={"cursor": "pointer"},
                 type="button",
+                radius="large",
             )
         ),
         rx.dialog.content(
@@ -517,6 +517,16 @@ def beta_ai_exercise_dialog() -> rx.Component:
     )
 
 
+def _selected_count_badge(color: LiteralAccentColor) -> rx.Component:
+    """Number of selected exercises, gray while nothing is selected."""
+    return rx.badge(
+        ManageExercisesState.selected_exercises_num,
+        color_scheme=rx.cond(ManageExercisesState.something_is_selected, color, "gray"),
+        variant="solid",
+        radius="full",
+    )
+
+
 def delete_selected_exercises_button() -> rx.Component:
     """Button to delete all selected exercises."""
 
@@ -527,16 +537,12 @@ def delete_selected_exercises_button() -> rx.Component:
         cancel_text=LanguageState.cancel,
         on_confirm=ManageExercisesState.delete_selected_exercises,
         trigger=rx.button(
-            rx.icon("trash"),
-            rx.text(
-                LanguageState.delete
-                + " ("
-                + ManageExercisesState.selected_exercises_num
-                + ")",
-                size="3",
-            ),
+            rx.icon("trash", size=16),
+            LanguageState.delete,
+            _selected_count_badge("red"),
+            size="2",
             color_scheme="red",
-            variant="outline",
+            variant="soft",
             _hover=rx.cond(
                 ManageExercisesState.something_is_selected,
                 {"cursor": "pointer"},
@@ -544,6 +550,7 @@ def delete_selected_exercises_button() -> rx.Component:
             ),
             type="button",
             disabled=~ManageExercisesState.something_is_selected,
+            radius="large",
         ),
     )
 
@@ -551,15 +558,11 @@ def delete_selected_exercises_button() -> rx.Component:
 def export_selected_exercises_button() -> rx.Component:
     """Button to export all selected exercises."""
     return rx.button(
-        rx.icon("file-down"),
-        rx.text(
-            LanguageState.export
-            + " ("
-            + ManageExercisesState.selected_exercises_num
-            + ")",
-            size="3",
-        ),
-        variant="outline",
+        rx.icon("file-down", size=16),
+        LanguageState.export,
+        _selected_count_badge("indigo"),  # the app's accent color (rxconfig.py)
+        size="2",
+        variant="soft",
         _hover=rx.cond(
             ManageExercisesState.something_is_selected,
             {"cursor": "pointer"},
@@ -568,6 +571,7 @@ def export_selected_exercises_button() -> rx.Component:
         on_click=ManageExercisesState.export_selected_exercises,
         type="button",
         disabled=~ManageExercisesState.something_is_selected,
+        radius="large",
     )
 
 
@@ -604,7 +608,7 @@ def add_exercise_dialog() -> rx.Component:
             rx.form(
                 add_edit_exercise_form(mode=DialogMode.ADD),
                 on_mount=ManageExercisesState.load_tags,
-                on_submit=ManageExercisesState.add_exercise,
+                on_submit=ManageExercisesState.save_exercise(DialogMode.ADD),
                 reset_on_submit=False,
                 enter_key_submit=True,
             ),
@@ -660,7 +664,7 @@ def edit_exercise_dialog() -> rx.Component:
             rx.form(
                 add_edit_exercise_form(mode=DialogMode.EDIT),
                 on_mount=ManageExercisesState.load_tags,
-                on_submit=ManageExercisesState.update_exercise,
+                on_submit=ManageExercisesState.save_exercise(DialogMode.EDIT),
                 reset_on_submit=False,
                 enter_key_submit=True,
             ),
@@ -673,15 +677,7 @@ def edit_exercise_dialog() -> rx.Component:
 def pdf_upload() -> rx.Component:
     """Upload area for lesson material in PDF format."""
     return (
-        rx.text(
-            LanguageState.add_lesson_context_pdf,
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_top="1.5em",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.add_lesson_context_pdf),
         rx.upload(
             rx.vstack(
                 rx.button(
@@ -725,15 +721,7 @@ def pdf_upload() -> rx.Component:
 def select_prompt(mode: DialogMode) -> rx.Component:
     """The prompt selection component."""
     return (
-        rx.text(
-            LanguageState.prompt + ":",
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_top="1.5em",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.prompt + ":"),
         rx.hstack(
             rx.select.root(
                 rx.select.trigger(placeholder=LanguageState.select_prompt),
@@ -810,19 +798,11 @@ def tag_selection() -> rx.Component:
 def add_edit_exercise_form(mode: DialogMode) -> Sequence[rx.Component]:
     """Button for adding or editing exercises."""
     return (
-        # title
-        rx.text(
-            LanguageState.title,
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.title),
         rx.input(
             default_value=rx.cond(
                 mode == DialogMode.EDIT,
-                ManageExercisesState.current_exercise.title,
+                ManageExercisesState.edited_exercise_title,
                 "",
             ),
             placeholder=LanguageState.exercise_title_placeholder,
@@ -832,20 +812,11 @@ def add_edit_exercise_form(mode: DialogMode) -> Sequence[rx.Component]:
             name="title",
             max_length=LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["title"],
         ),
-        # description
-        rx.text(
-            LanguageState.description + ":",
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_top="1.5em",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.description + ":"),
         rx.text_area(
             default_value=rx.cond(
                 mode == DialogMode.EDIT,
-                ManageExercisesState.current_exercise.description,
+                ManageExercisesState.edited_exercise_description,
                 "",
             ),
             placeholder=LanguageState.description_placeholder,
@@ -856,16 +827,7 @@ def add_edit_exercise_form(mode: DialogMode) -> Sequence[rx.Component]:
             name="description",
             max_length=LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["description"],
         ),
-        # lesson context
-        rx.text(
-            LanguageState.lesson_context,
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_top="1.5em",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.lesson_context),
         rx.text_area(
             placeholder=LanguageState.lesson_context_placeholder,
             value=ManageExercisesState.lesson_context,
@@ -877,7 +839,6 @@ def add_edit_exercise_form(mode: DialogMode) -> Sequence[rx.Component]:
             name="lesson_context",
             max_length=LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["lesson_context"],
         ),
-        # lesson file upload area
         pdf_upload(),
         # prompt
         select_prompt(mode),
@@ -896,7 +857,6 @@ def add_edit_exercise_form(mode: DialogMode) -> Sequence[rx.Component]:
             padding_top="1.5em",
             padding_bottom="0.5em",
         ),
-        # deadline
         rx.hstack(
             rx.text(
                 LanguageState.activate_deadline,
@@ -992,15 +952,13 @@ def import_exercises_button() -> rx.Component:
     return rx.dialog.root(
         rx.dialog.trigger(
             rx.button(
-                rx.icon("file_up"),
-                rx.desktop_only(
-                    rx.text(LanguageState.import_exercises, size="3"),
-                ),
-                rx.mobile_and_tablet(
-                    rx.text(LanguageState.import_, size="3"),
-                ),
-                variant="outline",
+                rx.icon("file_up", size=16),
+                rx.desktop_only(LanguageState.import_exercises),
+                rx.mobile_and_tablet(LanguageState.import_),
+                size="2",
+                variant="soft",
                 _hover={"cursor": "pointer"},
+                radius="large",
             )
         ),
         rx.dialog.content(

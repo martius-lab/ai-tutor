@@ -1,16 +1,14 @@
 """The state for the lecture-specific submissions page."""
 
 from dataclasses import dataclass
-from typing import cast, override
+from typing import override
 
 import reflex as rx
 import sqlalchemy
 from reflex_local_auth.user import LocalUser
 from sqlalchemy.orm import selectinload
-from sqlalchemy.sql.elements import ColumnElement
-from sqlmodel import and_, func, or_, select
+from sqlmodel import Session, func, or_, select
 
-import aitutor.global_vars as gv
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
@@ -25,7 +23,14 @@ from aitutor.models import (
     Tag,
     UserInfo,
 )
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.search.query import (
+    SearchFields,
+    any_contains,
+    any_of,
+    build_search_condition,
+    contains,
+)
+from aitutor.search.state import SearchKey, SearchMixin
 from aitutor.utilities.lecture_permissions import user_may_view_lecture_submissions
 
 
@@ -63,18 +68,39 @@ def beta_submission_table_row(
     )
 
 
-class LectureSubmissionsState(FilterMixin, SessionState):
+class LectureSubmissionsState(SearchMixin, SessionState):
     """State for the lecture-specific submissions page."""
 
     current_lecture_id: int | None = None
     table_rows: list[LectureSubmissionTableRow]
 
-    # valid search keys. overrides the var from FilterMixin
-    search_keys: list[str] = [
-        gv.SEARCH_USER_KEY,
-        gv.SEARCH_EXERCISE_KEY,
-        gv.SEARCH_TAG_KEY,
-    ]
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        username = contains(LocalUser.username)
+        exercise_title = contains(Exercise.title)
+        exercise_tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.USER: username,
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.FREE_TEXT: any_of(username, exercise_title, exercise_tag),
+        }
+
+    @classmethod
+    def _beta_search_fields(cls) -> SearchFields:
+        """The same search fields as `_search_fields`, for level exercises."""
+        username = contains(LocalUser.username)
+        exercise_title = contains(BetaExercise.title)
+        exercise_tag = any_contains(BetaExercise.tags, Tag.name)
+
+        return {
+            SearchKey.USER: username,
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.FREE_TEXT: any_of(username, exercise_title, exercise_tag),
+        }
 
     @rx.event
     @state_require_lecture_role(LectureRole.TUTOR)
@@ -116,7 +142,7 @@ class LectureSubmissionsState(FilterMixin, SessionState):
     @rx.event
     @state_require_lecture_role(LectureRole.TUTOR)
     def load_filtered_data(self):
-        """Implements the abstract method from FilterMixin."""
+        """Implements the abstract method from SearchMixin."""
         self.load_submissions()
 
     def load_submissions(self):
@@ -127,142 +153,97 @@ class LectureSubmissionsState(FilterMixin, SessionState):
 
         token_limit = get_config().exercise_token_limit
         with rx.session() as session:
-            # statement to load all submissions for this lecture
-            stmt = (
-                select(LocalUser, UserInfo, Exercise, ExerciseResult)
-                .select_from(LocalUser)
-                .join(UserInfo)
-                .join(Exercise, sqlalchemy.sql.true())  # cartesian product
-                .join(
-                    ExerciseResult,
-                    (ExerciseResult.exercise_id == Exercise.id)
-                    & (ExerciseResult.userinfo_id == UserInfo.id),  # type: ignore
-                )
-                .options(selectinload(Exercise.tags))  # type: ignore
-                .where(Exercise.lecture_id == self.current_lecture_id)
-                .order_by(func.lower(Exercise.title), LocalUser.username)
-            )
-
-            # filter only rows that are either submitted or hit token limit
-            stmt = stmt.where(
-                or_(
-                    ExerciseResult.submit_time_stamp != None,
-                    ExerciseResult.tokens_used >= token_limit,
-                )
-            )
-
-            # filter with search values
-            if self.search_values:
-                search_conditions = []
-                for key, value in self.search_values:
-                    match key:
-                        case gv.SEARCH_USER_KEY:
-                            search_conditions.append(
-                                LocalUser.username.ilike(f"%{value}%")  # type: ignore
-                            )
-                        case gv.SEARCH_EXERCISE_KEY:
-                            search_conditions.append(
-                                Exercise.title.ilike(f"%{value}%")  # type: ignore
-                            )
-                        case gv.SEARCH_TAG_KEY:
-                            search_conditions.append(
-                                Exercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                            )
-                        case _:
-                            search_conditions.append(
-                                sqlalchemy.or_(
-                                    LocalUser.username.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.title.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                                )
-                            )
-                stmt = stmt.where(and_(*search_conditions))
-
-            # get submissions from db
-            self.table_rows = [
-                LectureSubmissionTableRow(
-                    username=user.username,
-                    user_id=user.id,
-                    has_submitted=result.submit_time_stamp is not None,
-                    exercise_id=exercise.id,
-                    exercise_title=exercise.title,
-                    exercise_tags=[tag.name for tag in exercise.tags],
-                    token_limit_reached=result.tokens_used >= token_limit,
-                    is_beta=False,
-                )
-                for user, _, exercise, result in session.exec(stmt).all()
+            rows = [
+                *self._load_classic_submission_rows(
+                    session, self.current_lecture_id, token_limit
+                ),
+                *self._load_beta_submission_rows(
+                    session, self.current_lecture_id, token_limit
+                ),
             ]
-
-            beta_stmt = (
-                select(LocalUser, BetaExercise, BetaExerciseResult)
-                .select_from(BetaExerciseResult)
-                .join(
-                    BetaExercise,
-                    cast(
-                        ColumnElement[bool],
-                        BetaExercise.id == BetaExerciseResult.beta_exercise_id,
-                    ),
-                )
-                .join(
-                    UserInfo,
-                    cast(
-                        ColumnElement[bool],
-                        UserInfo.id == BetaExerciseResult.userinfo_id,
-                    ),
-                )
-                .join(
-                    LocalUser,
-                    cast(ColumnElement[bool], LocalUser.id == UserInfo.user_id),
-                )
-                .options(selectinload(BetaExercise.tags))  # type: ignore
-                .where(
-                    BetaExercise.lecture_id == self.current_lecture_id,
-                    or_(
-                        BetaExerciseResult.submit_time_stamp != None,
-                        BetaExerciseResult.tokens_used >= token_limit,
-                    ),
-                )
+        rows.sort(
+            key=lambda row: (
+                row.exercise_title.casefold(),
+                row.username.casefold(),
             )
+        )
+        self.table_rows = rows
 
-            beta_search_conditions = []
-            for key, value in self.search_values:
-                match key:
-                    case gv.SEARCH_USER_KEY:
-                        beta_search_conditions.append(
-                            LocalUser.username.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_EXERCISE_KEY:
-                        beta_search_conditions.append(
-                            BetaExercise.title.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_TAG_KEY:
-                        beta_search_conditions.append(
-                            BetaExercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                        )
-                    case _:
-                        beta_search_conditions.append(
-                            or_(
-                                LocalUser.username.ilike(f"%{value}%"),  # type: ignore
-                                BetaExercise.title.ilike(f"%{value}%"),  # type: ignore
-                                BetaExercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                            )
-                        )
-            if beta_search_conditions:
-                beta_stmt = beta_stmt.where(and_(*beta_search_conditions))
-
-            self.table_rows.extend(
-                beta_submission_table_row(
-                    user=user,
-                    exercise=exercise,
-                    result=result,
-                    token_limit=token_limit,
-                )
-                for user, exercise, result in session.exec(beta_stmt).all()
+    def _load_classic_submission_rows(
+        self, session: Session, lecture_id: int, token_limit: int
+    ) -> list[LectureSubmissionTableRow]:
+        """Load the Classic AI rows that match the search values."""
+        # statement to load all submissions for this lecture
+        stmt = (
+            select(LocalUser, UserInfo, Exercise, ExerciseResult)
+            .select_from(LocalUser)
+            .join(UserInfo)
+            .join(Exercise, sqlalchemy.sql.true())  # cartesian product
+            .join(
+                ExerciseResult,
+                (ExerciseResult.exercise_id == Exercise.id)
+                & (ExerciseResult.userinfo_id == UserInfo.id),  # type: ignore
             )
+            .options(selectinload(Exercise.tags))  # type: ignore
+            .where(Exercise.lecture_id == lecture_id)
+            .order_by(func.lower(Exercise.title), LocalUser.username)
+        )
 
-            self.table_rows.sort(
-                key=lambda row: (
-                    row.exercise_title.casefold(),
-                    row.username.casefold(),
-                )
+        # filter only rows that are either submitted or hit token limit
+        stmt = stmt.where(
+            or_(
+                ExerciseResult.submit_time_stamp != None,
+                ExerciseResult.tokens_used >= token_limit,
             )
+        )
+
+        stmt = stmt.where(self._search_condition())
+
+        # get submissions from db
+        return [
+            LectureSubmissionTableRow(
+                username=user.username,
+                user_id=user.id,
+                has_submitted=result.submit_time_stamp is not None,
+                exercise_id=exercise.id,
+                exercise_title=exercise.title,
+                exercise_tags=[tag.name for tag in exercise.tags],
+                token_limit_reached=result.tokens_used >= token_limit,
+                is_beta=False,
+            )
+            for user, _, exercise, result in session.exec(stmt).all()
+        ]
+
+    def _load_beta_submission_rows(
+        self, session: Session, lecture_id: int, token_limit: int
+    ) -> list[LectureSubmissionTableRow]:
+        """Load the Level AI rows that match the search values."""
+        beta_stmt = (
+            select(LocalUser, BetaExercise, BetaExerciseResult)
+            .select_from(BetaExerciseResult)
+            .join(BetaExercise)
+            .join(UserInfo)
+            .join(LocalUser)
+            .options(selectinload(BetaExercise.tags))  # type: ignore
+            .where(
+                BetaExercise.lecture_id == lecture_id,
+                or_(
+                    BetaExerciseResult.submit_time_stamp != None,
+                    BetaExerciseResult.tokens_used >= token_limit,
+                ),
+            )
+        )
+
+        beta_stmt = beta_stmt.where(
+            build_search_condition(self.search_terms, self._beta_search_fields())
+        )
+
+        return [
+            beta_submission_table_row(
+                user=user,
+                exercise=exercise,
+                result=result,
+                token_limit=token_limit,
+            )
+            for user, exercise, result in session.exec(beta_stmt).all()
+        ]
