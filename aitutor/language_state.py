@@ -126,14 +126,32 @@ class LanguageState(SessionState):
 
     @rx.var
     def search_info(self) -> str:
+        """General help text for the search bar."""
         return self.translate(
-            de='Suchen Sie mit `key:Suchbegriff` oder `key:"Such Begriff"`, '
-            "um nach etwas Bestimmtem zu suchen.  \n"
-            "Ohne Verwendung von `key:` werden alle keys durchsucht.",
-            en='Search with `key:searchterm` or `key:"search term"` '
-            "to search for something specific.  \n"
-            "Without using `key:` every key will be searched.",
+            de="Geben Sie Suchbegriffe ein, um in allen Feldern zu suchen.  \n"
+            "Mit einem Filter suchen Sie nur in einem Feld: `filter:Begriff`, "
+            'z.B. `tag:python` oder `tag:"for loop"`.  \n'
+            "Mehrere Begriffe werden kombiniert: `loop tag:python`.",
+            en="Type search terms to search all fields.  \n"
+            "Use a filter to search only one field: `filter:term`, "
+            'e.g. `tag:python` or `tag:"for loop"`.  \n'
+            "Multiple terms are combined: `loop tag:python`.",
         )
+
+    @rx.var
+    def search_filters_label(self) -> str:
+        """Label above the list of available filters in the search help."""
+        return self.translate(de="Verfügbare Filter:", en="Available filters:")
+
+    @rx.var
+    def clear_search(self) -> str:
+        """Button text to remove all search terms."""
+        return self.translate(de="Alle entfernen", en="Clear all")
+
+    @rx.var
+    def search_submit(self) -> str:
+        """Button text to add the typed search term."""
+        return self.translate(de="Suchen", en="Search")
 
     # Navigation Bar Strings -----------------------------------------------------------
 
@@ -210,14 +228,6 @@ class LanguageState(SessionState):
     def dashboard(self) -> str:
         """The string for the 'Dashboard' heading."""
         return self.translate(de="Übersicht", en="Dashboard")
-
-    @rx.var(initial_value="")
-    def welcome_back(self) -> str:
-        """Welcome back string"""
-        username = self.authenticated_user.username
-        return self.translate(
-            de=f"Willkommen zurück, {username}!", en=f"Welcome back, {username}!"
-        )
 
     @rx.var
     def welcome_message(self) -> str:
@@ -937,6 +947,14 @@ class LanguageState(SessionState):
             en="You get this code from your lecturer",
         )
 
+    @rx.var
+    def allowed_email_domains_hint(self) -> str:
+        """Hint below the email field listing the allowed domains."""
+        return self.translate(
+            de="Nur Adressen dieser Domains sind erlaubt:",
+            en="Only addresses of these domains are allowed:",
+        )
+
     # Email Verification Page Strings --------------------------------------------------
 
     @rx.var
@@ -1104,25 +1122,6 @@ class LanguageState(SessionState):
         )
 
     @rx.var
-    def roles_description(self) -> str:
-        return self.translate(
-            de=textwrap.dedent(
-                """
-                - STUDENT: Kann Übungen ansehen und bearbeiten.
-                - TUTOR: Kann zusätzlich Abgaben aller Nutzer einsehen.
-                - ADMIN: Kann alles (Übungen anlegen, Benutzer verwalten...).
-            """
-            ),
-            en=textwrap.dedent(
-                """
-                - STUDENT: Can view and work on exercises.
-                - TUTOR: Can also view submissions by all users.
-                - ADMIN: Can do everything (create exercises, manage users...).
-            """
-            ),
-        )
-
-    @rx.var
     def permissions(self) -> str:
         return self.translate(de="Berechtigungen", en="Permissions")
 
@@ -1176,6 +1175,36 @@ class LanguageState(SessionState):
                 "Code that is required to register an account.  Leave empty to allow"
                 " registration without a code."
             ),
+        )
+
+    @rx.var
+    def allowed_email_domains(self) -> str:
+        return self.translate(
+            de="Erlaubte E-Mail-Domains",
+            en="Allowed email domains",
+        )
+
+    @rx.var
+    def allowed_email_domains_info(self) -> str:
+        return self.translate(
+            de=(
+                "Liste der erlaubten E-Mail-Domains, getrennt durch Kommas, z. B."
+                " 'uni-tuebingen.de, example.com' (Subdomains eingeschlossen)."
+                "  Leer lassen, um alle Domains zu erlauben.  Betrifft nur neue"
+                " Registrierungen."
+            ),
+            en=(
+                "List of allowed email domains, separated by commas, e.g."
+                " 'uni-tuebingen.de, example.com' (subdomains included).  Leave empty"
+                " to allow all domains.  Only affects new registrations."
+            ),
+        )
+
+    @rx.var
+    def invalid_email_domains_hint(self) -> str:
+        return self.translate(
+            de="Ungültige Domains!",
+            en="Invalid domains!",
         )
 
     @rx.var
@@ -1592,6 +1621,11 @@ Please test the chat for functionality after changing the model.
     def level_ai_badge_label(self) -> str:
         """Label of the badge that marks Level AI exercises."""
         return self.translate(de="Level", en="Level")
+
+    @rx.var
+    def classic_ai_badge_label(self) -> str:
+        """Label of the badge that marks Classic AI exercises."""
+        return self.translate(de="Classic", en="Classic")
 
     @rx.var
     def beta_ai_source_material_help(self) -> str:
@@ -2901,10 +2935,6 @@ class BackendTranslations:
         return translate(language, de="Unbekannter Benutzer", en="Unknown user")
 
     @staticmethod
-    def beta_ai_deleted_exercise(language: Language) -> str:
-        return translate(language, de="<gelöschte Übung>", en="<deleted exercise>")
-
-    @staticmethod
     def beta_ai_unnamed_file(language: Language) -> str:
         return translate(language, de="<unbenannte Datei>", en="<unnamed file>")
 
@@ -2939,6 +2969,14 @@ class BackendTranslations:
             language,
             de="Fehler: Die E-Mail-Adresse ist ungültig.",
             en="Error: The email address is not valid.",
+        )
+
+    @staticmethod
+    def error_email_domain_not_allowed(language: Language, domains: str) -> str:
+        return translate(
+            language,
+            de=f"Fehler: Nur E-Mail-Adressen dieser Domains sind erlaubt: {domains}",
+            en=f"Error: Only email addresses of these domains are allowed: {domains}",
         )
 
     @staticmethod
@@ -3461,6 +3499,29 @@ class BackendTranslations:
                 ",", "."
             ),
             en=f"The lesson context was truncated to {max_length:,} characters.",
+        )
+
+    @staticmethod
+    def lesson_context_pdf_extraction_failed(language: Language) -> str:
+        return translate(
+            language,
+            de="Der Text konnte nicht aus dem PDF gelesen werden.",
+            en="Could not read text from the PDF.",
+        )
+
+    @staticmethod
+    def exercise_does_not_exist_anymore(language: Language) -> str:
+        return translate(
+            language,
+            de=(
+                "Die ausgewählte Übung existiert nicht."
+                " Möglicherweise wurde sie von einem anderen Nutzer gelöscht."
+                " Bitte laden Sie die Seite neu."
+            ),
+            en=(
+                "The selected exercise does not exist anymore."
+                " Maybe it got deleted by another user. Please reload the page."
+            ),
         )
 
     # FinishedViewState ----------------------------------------------------------------

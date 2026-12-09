@@ -11,6 +11,7 @@ its own state.
 import reflex as rx
 from reflex.event import EventCallback
 
+from aitutor.components.forms import form_label
 from aitutor.language_state import LanguageState
 from aitutor.pages.lecture_manage_exercises.state import (
     LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS,
@@ -111,15 +112,7 @@ def tag_selection(
         add_tag_dialog: Dialog for creating a new tag, shown next to the menu.
     """
     return rx.vstack(
-        rx.text(
-            LanguageState.tags + ":",
-            size="3",
-            weight="medium",
-            text_align="left",
-            width="100%",
-            padding_top="1.5em",
-            padding_bottom="0.5em",
-        ),
+        form_label(LanguageState.tags + ":"),
         rx.hstack(
             rx.menu.root(
                 rx.menu.trigger(

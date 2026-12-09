@@ -7,24 +7,17 @@ from typing import override
 
 import reflex as rx
 from reflex_local_auth.auth_session import LocalAuthSession
-from sqlmodel import Session, case, cast, select
+from sqlmodel import Session, select
 
 import aitutor.global_vars as gv
 from aitutor.account_emails import send_email_verification_email
 from aitutor.auth.protection import state_require_permission
 from aitutor.auth.state import SessionState
 from aitutor.language_state import BackendTranslations as BT
-from aitutor.models import (
-    GlobalPermission,
-    Language,
-    LectureRole,
-    LinkUserLecture,
-    LocalUser,
-    Permission,
-    UserInfo,
-    UserRole,
-)
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.models import GlobalPermission, Language, LocalUser, Permission, UserInfo
+from aitutor.search.query import SearchFields, contains
+from aitutor.search.state import SearchKey, SearchMixin
+from aitutor.utilities.accounts import is_sole_owner_of_a_lecture
 from aitutor.verification import (
     cancel_pending_email_change,
     get_pending_email_changes,
@@ -42,7 +35,21 @@ MANAGE_USERS_FIELD_MAX_LENGTHS: dict[str, int] = {
 _REQUIRED_PERMISSIONS = [GlobalPermission.MAINTAINER]
 
 
-class ManageUsersState(FilterMixin, SessionState):
+def error_toast(message: str) -> rx.event.EventSpec:
+    """Create an error toast in the style used on this page."""
+    return rx.toast.error(
+        message, duration=7_000, position="bottom-center", invert=True
+    )
+
+
+def success_toast(message: str) -> rx.event.EventSpec:
+    """Create a success toast in the style used on this page."""
+    return rx.toast.success(
+        message, duration=7_000, position="bottom-center", invert=True
+    )
+
+
+class ManageUsersState(SearchMixin, SessionState):
     """State for managing user accounts."""
 
     #: Users with the address of a pending email change ("" if there is none).
@@ -54,8 +61,16 @@ class ManageUsersState(FilterMixin, SessionState):
     edit_dialog_is_open: bool = False
     save_in_progress: bool = False
     resend_in_progress: bool = False
-    #: Search keys for the search bar
-    search_keys: list[str] = [gv.SEARCH_USER_KEY]
+
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        username = contains(LocalUser.username)
+
+        return {
+            SearchKey.USER: username,
+            SearchKey.FREE_TEXT: username,
+        }
 
     @rx.event
     @state_require_permission(_REQUIRED_PERMISSIONS)
@@ -73,28 +88,13 @@ class ManageUsersState(FilterMixin, SessionState):
 
     def _load_users(self):
         """Load the users from the database, filtered by the current search values."""
-        # Define role order for sorting (based on definition order in the database enum,
-        # which hopefully always matches that of UserRole).
-        # Based on https://stackoverflow.com/a/23618085/2095383
-        role_order_whens = {
-            cast(role.name, UserInfo.role.type): role.value  # type: ignore
-            for role in UserRole
-        }
-        role_sort_logic = case(role_order_whens, value=UserInfo.role)
-
         with rx.session() as session:
             # filter results by search values (all of them have to match)
             query = (
                 select(LocalUser, UserInfo)
                 .join(UserInfo)
-                # filter by search values (all of them have to match)
-                .where(
-                    *(
-                        LocalUser.username.ilike(f"%{value}%")  # type: ignore
-                        for _, value in self.search_values
-                    )
-                )
-                .order_by(role_sort_logic.desc(), LocalUser.username)
+                .where(self._search_condition())
+                .order_by(LocalUser.username)
             )
 
             pending_emails = get_pending_email_changes(session)
@@ -148,24 +148,13 @@ class ManageUsersState(FilterMixin, SessionState):
             )
 
         if not row:
-            return rx.toast.error(
-                BT.error_user_not_found(self.language),
-                duration=5000,
-                position="bottom-center",
-                invert=True,
-            )
+            return error_toast(BT.error_user_not_found(self.language))
 
         # need to convert to proper tuple to avoid some weird type errors...
         self.edited_user = (row[0], row[1])
         self.edited_user_pending_email = pending_email
         self.edited_user_permissions = permissions  # type: ignore
         self.edit_dialog_is_open = True
-
-    def _error_toast(self, message: str):
-        """Create an error toast in the style used on this page."""
-        return rx.toast.error(
-            message, duration=7_000, position="bottom-center", invert=True
-        )
 
     def _load_user(
         self, session: Session, user_id: int
@@ -287,14 +276,9 @@ class ManageUsersState(FilterMixin, SessionState):
                 " admin).",
                 user_id,
             )
-            return self._error_toast(failure_message)
+            return error_toast(failure_message)
 
-        return rx.toast.success(
-            success_message,
-            duration=7_000,
-            position="bottom-center",
-            invert=True,
-        )
+        return success_toast(success_message)
 
     @rx.event
     @state_require_permission(_REQUIRED_PERMISSIONS)
@@ -317,12 +301,12 @@ class ManageUsersState(FilterMixin, SessionState):
         new_email = form_data["email"].strip()
         # same basic syntax check as in the registration
         if "@" not in email.utils.parseaddr(new_email, strict=True)[1]:
-            yield self._error_toast(BT.error_email_invalid(self.language))
+            yield error_toast(BT.error_email_invalid(self.language))
             return
 
         # check for the password max length in terms of bytes
         if len(form_data["new_password"].encode("utf-8")) > gv.PASSWORD_MAX_BYTES:
-            yield self._error_toast(BT.error_password_too_long(self.language))
+            yield error_toast(BT.error_password_too_long(self.language))
             return
 
         self.save_in_progress = True
@@ -332,14 +316,12 @@ class ManageUsersState(FilterMixin, SessionState):
             with rx.session() as session:
                 row, error_message = self._load_user(session, user_id)
                 if row is None:
-                    yield self._error_toast(error_message)
+                    yield error_toast(error_message)
                     return
                 local_user, user_info = row
                 assert local_user.id is not None
 
                 local_user.username = form_data["username"]
-                user_info.role = UserRole[form_data["role"]]
-
                 verify_email, token, email_change_cancelled = self._apply_email_change(
                     session, user_info, new_email
                 )
@@ -450,7 +432,7 @@ class ManageUsersState(FilterMixin, SessionState):
             with rx.session() as session:
                 row, error_message = self._load_user(session, user_id)
                 if row is None:
-                    yield self._error_toast(error_message)
+                    yield error_toast(error_message)
                     return
                 local_user, user_info = row
 
@@ -508,32 +490,13 @@ class ManageUsersState(FilterMixin, SessionState):
 
             if row:
                 local_user, user_info = row
-
-                owner_links = session.exec(
-                    select(LinkUserLecture).where(
-                        LinkUserLecture.user_id == local_user.id,
-                        LinkUserLecture.role == LectureRole.OWNER,
-                    )
-                ).all()
+                assert local_user.id is not None
 
                 # Block deletion if the user is the sole owner of any lecture.
-                for owner_link in owner_links:
-                    if owner_link.lecture_id is None:
-                        continue
-                    other_owner = session.exec(
-                        select(LinkUserLecture).where(
-                            LinkUserLecture.lecture_id == owner_link.lecture_id,
-                            LinkUserLecture.user_id != local_user.id,
-                            LinkUserLecture.role == LectureRole.OWNER,
-                        )
-                    ).first()
-                    if other_owner is None:
-                        return rx.toast.error(
-                            BT.cannot_delete_sole_lecture_owner(self.language),
-                            duration=7000,
-                            position="bottom-center",
-                            invert=True,
-                        )
+                if is_sole_owner_of_a_lecture(session, local_user.id):
+                    return error_toast(
+                        BT.cannot_delete_sole_lecture_owner(self.language)
+                    )
 
                 # NOTE: The deletions below could be reduced to a single delete of
                 # LocalUser if delete cascades where set up properly.  However, since
@@ -557,19 +520,9 @@ class ManageUsersState(FilterMixin, SessionState):
 
                 session.commit()
             else:
-                return rx.toast.error(
-                    BT.error_user_not_found(self.language),
-                    duration=5000,
-                    position="bottom-center",
-                    invert=True,
-                )
+                return error_toast(BT.error_user_not_found(self.language))
 
         # reload the table
         self._load_users()
 
-        return rx.toast.success(
-            BT.deleted_user(self.language, local_user.username),
-            duration=5000,
-            position="bottom-center",
-            invert=True,
-        )
+        return success_toast(BT.deleted_user(self.language, local_user.username))

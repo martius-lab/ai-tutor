@@ -1,1 +1,1 @@
-"""Beta AI trace logs inspector page package."""
+"""Beta AI trace logs inspector page."""

@@ -4,15 +4,12 @@ import reflex as rx
 
 from aitutor.components.dialogs import destructive_confirm
 from aitutor.components.level_ai_badge import level_ai_badge
-from aitutor.global_vars import (
-    SEARCH_EXERCISE_KEY,
-    SEARCH_USER_KEY,
-)
 from aitutor.language_state import LanguageState
 from aitutor.pages.lecture_reports.state import (
     LectureReportsState,
     LectureReportTableRow,
 )
+from aitutor.search.state import SEARCH_INPUT_NAME, SearchKey
 
 
 def header_cell(text, icon: str):
@@ -32,8 +29,8 @@ def show_table_row(table_row: LectureReportTableRow) -> rx.Component:
     return rx.table.row(
         rx.table.cell(
             table_row.username,
-            on_click=LectureReportsState.add_search_value(
-                {"search_value": f'{SEARCH_USER_KEY}:"{table_row.username}"'}
+            on_click=LectureReportsState.add_search_term(
+                {SEARCH_INPUT_NAME: f'{SearchKey.USER}:"{table_row.username}"'}
             ),
             _hover={"cursor": "pointer"},
         ),
@@ -44,10 +41,10 @@ def show_table_row(table_row: LectureReportTableRow) -> rx.Component:
                     rx.text(LanguageState.deleted_report_title, color="red"),
                     rx.text(
                         table_row.exercise_title,
-                        on_click=LectureReportsState.add_search_value(
+                        on_click=LectureReportsState.add_search_term(
                             {
-                                "search_value": (
-                                    f'{SEARCH_EXERCISE_KEY}:"{table_row.exercise_title}"'
+                                SEARCH_INPUT_NAME: (
+                                    f'{SearchKey.EXERCISE}:"{table_row.exercise_title}"'
                                 )
                             }
                         ),
@@ -174,6 +171,4 @@ def lecture_reports_table():
         variant="surface",
         size="3",
         width="85vw",
-        overflow_y="auto",
-        max_height="60vh",
     )

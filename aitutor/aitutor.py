@@ -219,14 +219,14 @@ app.add_page(
 app.add_page(
     beta_ai_trace_logs_page,
     route=routes.BETA_AI_TRACE_LOGS + "/[lecture_id]",
-    on_load=BetaAITraceLogsState.on_load,
+    on_load=BetaAITraceLogsState.on_load_lecture,
 )
 
 
 app.add_page(
     beta_ai_global_trace_logs_page,
     route=routes.BETA_AI_TRACE_LOGS,
-    on_load=BetaAITraceLogsState.on_load,
+    on_load=BetaAITraceLogsState.on_load_global,
 )
 
 # reflex_local_auth pages

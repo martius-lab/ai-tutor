@@ -1,1 +1,1 @@
-"""Beta AI chat skeleton page package."""
+"""Level AI chat page package."""

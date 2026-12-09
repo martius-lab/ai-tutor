@@ -35,8 +35,7 @@ class BetaAIFinishedViewState(SessionState):
         self.exercise_title = ""
         userinfo = self._authenticated_user_info
         if userinfo is None or userinfo.id is None:
-            yield rx.redirect(routes.LOGIN)
-            return
+            return rx.redirect(routes.LOGIN)
 
         try:
             lecture_id = self._get_route_param_or_error("lecture_id", dtype=int)
@@ -44,8 +43,7 @@ class BetaAIFinishedViewState(SessionState):
                 "beta_exercise_id", dtype=int
             )
         except KeyError, ValueError:
-            yield rx.redirect(routes.NOT_FOUND)
-            return
+            return rx.redirect(routes.NOT_FOUND)
 
         with rx.session() as session:
             result = session.exec(
@@ -53,20 +51,16 @@ class BetaAIFinishedViewState(SessionState):
                 .join(BetaExerciseResult)
                 .where(
                     BetaExercise.id == self._beta_exercise_id,
+                    BetaExercise.lecture_id == lecture_id,
                     BetaExerciseResult.userinfo_id == userinfo.id,
                     BetaExerciseResult.submit_time_stamp != None,
                 )
             ).one_or_none()
             if result is None:
-                yield rx.redirect(routes.NOT_FOUND)
-                return
+                return rx.redirect(routes.NOT_FOUND)
             exercise, finished_conversation = result
-            if exercise.lecture_id != lecture_id:
-                yield rx.redirect(routes.NOT_FOUND)
-                return
             if not self._user_may_view_exercise(session, exercise):
-                yield rx.redirect(routes.MY_LECTURES)
-                return
+                return rx.redirect(routes.NOT_FOUND)
             self.current_lecture_id = exercise.lecture_id
             self.exercise_title = exercise.title
             self.messages = list(finished_conversation)
@@ -79,7 +73,7 @@ class BetaAIFinishedViewState(SessionState):
         )
 
     def _user_may_view_exercise(self, session: Session, exercise: BetaExercise) -> bool:
-        """Check the same lecture access for viewing and withdrawing a submission."""
+        """Return whether the current user may view this exercise's submission."""
         if (
             exercise.lecture_id is None
             or self.authenticated_user is None
@@ -92,6 +86,12 @@ class BetaAIFinishedViewState(SessionState):
             global_permissions=self.global_permissions,
             lecture_id=exercise.lecture_id,
         )
+
+    def _user_may_withdraw_submission(
+        self, session: Session, exercise: BetaExercise
+    ) -> bool:
+        """Return whether the current user may withdraw their submission."""
+        return self._user_may_view_exercise(session, exercise)
 
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
@@ -111,8 +111,8 @@ class BetaAIFinishedViewState(SessionState):
             ):
                 return rx.redirect(routes.NOT_FOUND)
 
-            if not self._user_may_view_exercise(session, exercise):
-                return rx.redirect(routes.MY_LECTURES)
+            if not self._user_may_withdraw_submission(session, exercise):
+                return rx.redirect(routes.NOT_FOUND)
 
             beta_result = session.exec(
                 select(BetaExerciseResult).where(
