@@ -3,6 +3,7 @@
 import reflex as rx
 
 from aitutor import routes
+from aitutor.components.level_ai_badge import level_ai_badge
 from aitutor.language_state import LanguageState
 from aitutor.pages.lecture_submissions.state import (
     LectureSubmissionsState,
@@ -34,7 +35,15 @@ def show_table_row(table_row: LectureSubmissionTableRow) -> rx.Component:
             _hover={"cursor": "pointer"},
         ),
         rx.table.cell(
-            table_row.exercise_title,
+            rx.hstack(
+                rx.text(table_row.exercise_title),
+                rx.cond(
+                    table_row.is_beta,
+                    level_ai_badge(),
+                ),
+                align="center",
+                wrap="wrap",
+            ),
             on_click=LectureSubmissionsState.add_search_term(
                 {
                     SEARCH_INPUT_NAME: (
@@ -68,7 +77,11 @@ def show_table_row(table_row: LectureSubmissionTableRow) -> rx.Component:
                     "search",
                     size="2",
                     on_click=rx.redirect(
-                        f"{routes.FINISHED_VIEW_TUTOR}/{table_row.exercise_id}/{table_row.user_id}"
+                        rx.cond(
+                            table_row.is_beta,
+                            f"{routes.BETA_AI_FINISHED_VIEW_TUTOR}/{LectureSubmissionsState.current_lecture_id}/{table_row.exercise_id}/{table_row.user_id}",
+                            f"{routes.FINISHED_VIEW_TUTOR}/{table_row.exercise_id}/{table_row.user_id}",
+                        )
                     ),
                     _hover={"cursor": "pointer"},
                 ),
