@@ -14,7 +14,6 @@ authors = [
 requires-python = ">=3.14"
 dependencies = [
     "reflex[db]",
-    "pytest",
     "passlib",
     "pydantic-settings",
     "openai",
@@ -28,6 +27,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "matplotlib>=3.11.2",
     "mkdocs-material>=9.7.7",
     "pyright>=1.1.399",
     "pytest>=8.3.5",
@@ -44,6 +44,11 @@ lsp = [
 [tool.setuptools.packages.find]
 include = ["aitutor*"]
 exclude = ["assets"]
+
+[tool.uv]
+# Do not depend on packages that are newer than the specified period.  This gives some
+# time for compromised releases being detected before we depend on them.
+exclude-newer = "3d"
 
 
 [tool.ruff]
@@ -72,6 +77,3 @@ exclude = ["**/node_modules", "**/__pycache__", "**/.*", "build", "alembic"]
 
 [tool.uv.sources]
 python-lsp-pyright = { git = "https://github.com/luator/python-lsp-pyright.git" }
-
-[tool.pytest.ini_options]
-pythonpath = ["."]
