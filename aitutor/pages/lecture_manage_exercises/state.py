@@ -1,5 +1,6 @@
 """The state for the manage exercises page."""
 
+import asyncio
 import io
 import json
 from datetime import datetime
@@ -11,7 +12,7 @@ import jsonschema
 import pdfplumber
 import reflex as rx
 from sqlalchemy.orm import selectinload
-from sqlmodel import and_, func, or_, select
+from sqlmodel import func, or_, select
 
 import aitutor.global_vars as gv
 from aitutor import routes
@@ -27,7 +28,14 @@ from aitutor.models import (
     Prompt,
     Tag,
 )
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.search.query import (
+    SearchFields,
+    any_contains,
+    any_of,
+    contains,
+)
+from aitutor.search.state import SearchKey, SearchMixin
+from aitutor.utilities.helper_functions import to_tz_aware
 from aitutor.utilities.lecture_permissions import user_may_manage_lecture_exercises
 
 LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS = {
@@ -200,7 +208,13 @@ def _import_exercises(lecture_id: int, file_content: bytes):
 
             # Parse deadline
             deadline_str = ex_data["deadline"]
-            deadline_dt = datetime.fromisoformat(deadline_str) if deadline_str else None
+            deadline_dt = (
+                to_tz_aware(datetime.fromisoformat(deadline_str)).astimezone(
+                    ZoneInfo(gv.TIME_ZONE)
+                )
+                if deadline_str
+                else None
+            )
 
             # Create Exercise
             new_exercise = Exercise(
@@ -221,7 +235,7 @@ def _import_exercises(lecture_id: int, file_content: bytes):
     return len(exercises_list), new_prompts, prompt_renames
 
 
-class LectureManageExercisesState(FilterMixin, SessionState):
+class LectureManageExercisesState(SearchMixin, SessionState):
     """State for managing exercises belonging to one lecture."""
 
     # Flags to control if dialogs are open.  They are needed as a workaround due to a
@@ -235,10 +249,13 @@ class LectureManageExercisesState(FilterMixin, SessionState):
     exercises: list[Exercise] = []
     tag_list: list[Tag] = []
     tag_names: list[str] = []
-    # valid search keys. overrides the var from FilterMixin
-    search_keys: list[str] = [gv.SEARCH_EXERCISE_KEY, gv.SEARCH_TAG_KEY]
-    #: the current exercise to be edited
-    current_exercise: Exercise = Exercise()
+
+    # ID, title and description of the exercise being edited.
+    # Must be cleared when adding a _new_exercise!
+    edited_exercise_id: int | None = None
+    edited_exercise_title: str = ""
+    edited_exercise_description: str = ""
+
     #: List to store selected tags temporarily
     selected_tags: list[str] = []
     #: the lesson context from the form
@@ -269,6 +286,22 @@ class LectureManageExercisesState(FilterMixin, SessionState):
     exercise_is_started: dict[int, bool] = {}
     #: dictionary to store which exercises are selected. Key is exercise id.
     exercise_is_selected: dict[int, bool] = {}
+
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        exercise_title = contains(Exercise.title)
+        exercise_description = contains(Exercise.description)
+        exercise_tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.DESCRIPTION: exercise_description,
+            SearchKey.FREE_TEXT: any_of(
+                exercise_title, exercise_description, exercise_tag
+            ),
+        }
 
     @rx.event
     def add_to_selected_tags(self, tag: str):
@@ -420,19 +453,24 @@ class LectureManageExercisesState(FilterMixin, SessionState):
             return None
 
     def _lecture_exercise_title_conflicts_with_db(
-        self, exercise_ids: set[int | None], titles: list[str]
+        self, *, title: str, ignore_id: int | None = None
     ) -> bool:
-        """Return whether a title conflicts with exercises in this lecture."""
-        if self.current_lecture_id is None or not titles:
+        """Return whether a title conflicts with exercises in this lecture.
+
+        Args:
+            title: The title to check for conflicts.
+            ignore_id: If set, exclude the exercise with this ID from the check (use
+                when editing an existing exercise).
+        """
+        if self.current_lecture_id is None:
             return False
 
         query = select(Exercise.id).where(
             Exercise.lecture_id == self.current_lecture_id,
-            Exercise.title.in_(titles),  # type: ignore
+            Exercise.title == title,
         )
-
-        if exercise_ids:
-            query = query.where(Exercise.id.not_in(exercise_ids))  # type: ignore
+        if ignore_id is not None:
+            query = query.where(Exercise.id != ignore_id)
 
         with rx.session() as session:
             return session.exec(query).first() is not None
@@ -474,7 +512,11 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                         ex.prompt.name if ex.prompt else "prompt not found error!"
                     ),
                     "is_hidden": ex.is_hidden,
-                    "deadline": ex.deadline.isoformat() if ex.deadline else None,
+                    "deadline": to_tz_aware(ex.deadline)
+                    .astimezone(ZoneInfo(gv.TIME_ZONE))
+                    .isoformat()
+                    if ex.deadline
+                    else None,
                     "days_to_complete": ex.days_to_complete,
                     "tags": [tag.name for tag in ex.tags],
                 }
@@ -495,48 +537,65 @@ class LectureManageExercisesState(FilterMixin, SessionState):
             data=json_data, filename=f"aitutor-exercises-{timestamp}.json"
         )
 
+    @staticmethod
+    def _extract_pdf_text(pdf_data: bytes, max_chars: int) -> str:
+        """Extract the text of a PDF, with line breaks and repeated spaces collapsed.
+
+        Stops reading further pages once ``max_chars`` characters are collected, since
+        the rest would be truncated anyway.
+        """
+
+        parts: list[str] = []
+        length = 0
+        with pdfplumber.open(io.BytesIO(pdf_data)) as pdf:
+            for page in pdf.pages:
+                page_text = " ".join(page.extract_text().split())
+                if not page_text:
+                    continue  # e.g. an empty or scanned page
+                parts.append(page_text)
+                length += len(page_text) + 1  # + 1 for the joining space
+                if length >= max_chars:
+                    break  # the rest would be truncated anyway
+        return " ".join(parts)
+
     @rx.event
     async def extract_lesson_material(self, files: list[rx.UploadFile]):
-        """Extract the lesson material as text."""
+        """Extract the text of the uploaded PDFs and append it to the lesson context."""
+        max_length = LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["lesson_context"]
         self.extracting_lesson_material = True
         yield
-        for file in files:
-            upload_data = await file.read()
-            # extract text from PDF
-            with pdfplumber.open(io.BytesIO(upload_data)) as pdf:
-                text = ""
-                for page in pdf.pages:
-                    text += page.extract_text()
-
-            # remove line breaks and double spaces
-            text = " ".join(text.replace("\n", " ").split())
-
-            # save PDF text in lesson_context (truncated to max length)
-            new_lesson_context = (
-                self.lesson_context
-                + "\n\n―――――――――――――――――――――――――――――――――\n"
-                + text
-                + "\n―――――――――――――――――――――――――――――――――\n\n"
-            )
-            self.set_lesson_context(new_lesson_context)
-            if (
-                len(new_lesson_context)
-                > LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["lesson_context"]
-            ):
-                yield rx.toast.warning(
-                    BT.lesson_context_pdf_truncated_warning_message(
-                        self.language,
-                        LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["lesson_context"],
-                    ),
-                    duration=10000,
-                    position="bottom-center",
-                    invert=True,
+        try:
+            for file in files:
+                remaining = max_length - len(self.lesson_context)
+                text = await asyncio.to_thread(
+                    self._extract_pdf_text, await file.read(), remaining
                 )
-
-            # save PDF name
-            self.lesson_file_name = file.name or "<unnamed file>"
-        self.extracting_lesson_material = False
-        yield
+                new_lesson_context = (
+                    self.lesson_context
+                    + "\n\n―――――――――――――――――――――――――――――――――\n"
+                    + text
+                    + "\n―――――――――――――――――――――――――――――――――\n\n"
+                )
+                self.set_lesson_context(new_lesson_context)  # truncates to max_length
+                if len(new_lesson_context) > max_length:
+                    yield rx.toast.warning(
+                        BT.lesson_context_pdf_truncated_warning_message(
+                            self.language, max_length
+                        ),
+                        duration=10000,
+                        position="bottom-center",
+                        invert=True,
+                    )
+                self.lesson_file_name = file.name or "<unnamed file>"
+        except Exception:
+            yield rx.toast.error(
+                BT.lesson_context_pdf_extraction_failed(self.language),
+                duration=10000,
+                position="bottom-center",
+                invert=True,
+            )
+        finally:
+            self.extracting_lesson_material = False
 
     @rx.event
     async def import_exercises(self, files: list[rx.UploadFile]):
@@ -617,10 +676,14 @@ class LectureManageExercisesState(FilterMixin, SessionState):
             self.selected_tags.remove(tag)
 
     @rx.event
-    def add_exercise(self, form_data: dict):
-        """Add exercises to db."""
+    @state_require_lecture_role(LectureRole.OWNER)
+    def save_exercise(self, mode: DialogMode, form_data: dict):
+        """Save new or edited exercise."""
         if self.current_lecture_id is None:
             return rx.redirect(routes.MY_LECTURES)
+
+        update_existing = mode == DialogMode.EDIT
+
         with rx.session() as session:
             form_data["title"] = form_data["title"][
                 : LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["title"]
@@ -631,15 +694,9 @@ class LectureManageExercisesState(FilterMixin, SessionState):
 
             if not form_data["title"]:
                 return rx.window_alert("Please enter a title for the exercise.")
-            if self._lecture_exercise_title_conflicts_with_db(
-                set(), [form_data["title"]]
-            ):
-                return rx.window_alert(
-                    BT.exercise_title_already_exists(self.language, form_data["title"])
-                )
             if not form_data["description"]:
                 return rx.window_alert("Please enter a description for the exercise.")
-            if self.lesson_context == "":
+            if not self.lesson_context:
                 return rx.window_alert(
                     "Please add some lesson context to the exercise."
                 )
@@ -647,41 +704,80 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                 return rx.window_alert(
                     "Please select a prompt template for the exercise."
                 )
-            new_exercise = Exercise(
-                lesson_context=self.lesson_context,
+
+            if self._lecture_exercise_title_conflicts_with_db(
                 title=form_data["title"],
-                description=form_data["description"],
-                prompt_id=self.get_current_prompt_id(),
-                lecture_id=self.current_lecture_id,
-                is_hidden=self.current_hidden_state,
-                tags=session.exec(
+                ignore_id=self.edited_exercise_id if update_existing else None,
+            ):
+                return rx.window_alert(
+                    BT.exercise_title_already_exists(self.language, form_data["title"])
+                )
+
+            tags = list(
+                session.exec(
                     select(Tag).where(
                         Tag.lecture_id == self.current_lecture_id,
                         Tag.name.in_(self.selected_tags),  # type: ignore
                     )
-                ).all(),
+                ).all()
             )
+
+            if update_existing:
+                exercise = session.exec(
+                    select(Exercise).where(
+                        Exercise.id == self.edited_exercise_id,
+                        Exercise.lecture_id == self.current_lecture_id,
+                    )
+                ).one_or_none()
+                if exercise is None:
+                    return rx.toast.error(
+                        BT.exercise_does_not_exist_anymore(self.language),
+                        duration=7000,
+                        position="bottom-center",
+                        invert=True,
+                    )
+
+                exercise.title = form_data["title"]
+                exercise.description = form_data["description"]
+                exercise.lesson_context = self.lesson_context
+                exercise.prompt_id = self.get_current_prompt_id()
+                exercise.is_hidden = self.current_hidden_state
+                exercise.tags = tags
+            else:
+                exercise = Exercise(
+                    title=form_data["title"],
+                    description=form_data["description"],
+                    lesson_context=self.lesson_context,
+                    prompt_id=self.get_current_prompt_id(),
+                    lecture_id=self.current_lecture_id,
+                    is_hidden=self.current_hidden_state,
+                    tags=tags,
+                )
+
             # set deadline and days to complete
-            alert, deadline, days_to_complete = self.get_deadline_and_days_to_complete()
+            alert, deadline, days_to_complete = (
+                self._get_deadline_and_days_to_complete()
+            )
             # alert the user if no values were provided
             if alert:
                 return alert
-            new_exercise.deadline = (
-                datetime.fromisoformat(deadline) if deadline else None
-            )
-            new_exercise.days_to_complete = days_to_complete
+            exercise.deadline = deadline
+            exercise.days_to_complete = days_to_complete
 
-            session.add(new_exercise)
+            session.add(exercise)
             session.commit()
+
             self.load_exercises()
-            self.selected_tags = []
-            self.lesson_context = ""
-            self.lesson_file_name = ""
-            self.add_exercise_dialog_is_open = False
+            self.close_dialog()
+
+        if update_existing:
+            success_msg = BT.changes_saved(self.language)
+        else:
+            success_msg = BT.exercise_added(self.language)
 
         return rx.toast.success(
-            BT.exercise_added(self.language),
-            duration=2500,
+            success_msg,
+            duration=5000,
             position="bottom-center",
             invert=True,
         )
@@ -689,7 +785,7 @@ class LectureManageExercisesState(FilterMixin, SessionState):
     @override
     @rx.event
     def load_filtered_data(self):
-        """implements the abstract method from FilterMixin"""
+        """implements the abstract method from SearchMixin"""
         self.load_exercises()
 
     def load_exercises(self):
@@ -712,26 +808,7 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                 .where(Exercise.lecture_id == self.current_lecture_id)
             )
 
-            # filter with search values
-            if self.search_values:
-                search_conditions = []
-                for key, value in self.search_values:
-                    match key:
-                        case gv.SEARCH_EXERCISE_KEY:
-                            search_conditions.append(Exercise.title.ilike(f"%{value}%"))  # type: ignore
-                        case gv.SEARCH_TAG_KEY:
-                            search_conditions.append(
-                                Exercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                            )
-                        case _:
-                            search_conditions.append(
-                                or_(
-                                    Exercise.title.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.description.ilike(f"%{value}%"),  # type: ignore
-                                    Exercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                                )
-                            )
-                query_exercises = query_exercises.where(and_(*search_conditions))
+            query_exercises = query_exercises.where(self._search_condition())
 
             # get exercises from db and order by id descending
             self.exercises = list(
@@ -777,7 +854,16 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                     Exercise.id == exercise.id,
                     Exercise.lecture_id == self.current_lecture_id,
                 )
-            ).one()
+            ).one_or_none()
+
+            if _exercise is None:
+                return rx.toast.error(
+                    BT.exercise_does_not_exist_anymore(self.language),
+                    duration=7000,
+                    position="bottom-center",
+                    invert=True,
+                )
+
             # toggle visibility
             _exercise.is_hidden = not _exercise.is_hidden
             session.commit()
@@ -788,69 +874,11 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                     break
 
     @rx.event
-    def update_exercise(self, form_data: dict):
-        """Update exercises in db."""
-        with rx.session() as session:
-            form_data["title"] = form_data["title"][
-                : LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["title"]
-            ]
-            form_data["description"] = form_data["description"][
-                : LECTURE_MANAGE_EXERCISES_FIELD_MAX_LENGTHS["description"]
-            ]
-
-            if self._lecture_exercise_title_conflicts_with_db(
-                {self.current_exercise.id}, [form_data["title"]]
-            ):
-                return rx.window_alert(
-                    BT.exercise_title_already_exists(self.language, form_data["title"])
-                )
-            updated_exercise = session.exec(
-                select(Exercise).where(
-                    Exercise.id == self.current_exercise.id,
-                    Exercise.lecture_id == self.current_lecture_id,
-                )
-            ).one()
-            # update fields
-            updated_exercise.title = form_data["title"]
-            updated_exercise.description = form_data["description"]
-            updated_exercise.tags = session.exec(
-                select(Tag).where(
-                    Tag.lecture_id == self.current_lecture_id,
-                    Tag.name.in_(self.selected_tags),  # type: ignore
-                )
-            ).all()
-            updated_exercise.prompt_id = self.get_current_prompt_id()
-            updated_exercise.lesson_context = self.lesson_context
-            updated_exercise.is_hidden = self.current_hidden_state
-
-            # set deadline and days to complete if use_deadline is True
-            alert, deadline, days_to_complete = self.get_deadline_and_days_to_complete()
-            # alert the user if no values were provided
-            if alert:
-                return alert
-            updated_exercise.deadline = (
-                datetime.fromisoformat(deadline) if deadline else None
-            )
-            updated_exercise.days_to_complete = days_to_complete
-
-            session.add(updated_exercise)
-            session.commit()
-            self.load_exercises()
-            self.edit_exercise_dialog_is_open = False
-
-        # reset selected tags
-        self.selected_tags = []
-
-        return rx.toast.success(
-            BT.changes_saved(self.language),
-            duration=2500,
-            position="bottom-center",
-            invert=True,
-        )
-
-    @rx.event
     def reset_exercise_form(self):
         """Reset the exercise form."""
+        self.edited_exercise_id = None
+        self.edited_exercise_title = ""
+        self.edited_exercise_description = ""
         self.lesson_context = ""
         self.lesson_file_name = ""
         self.selected_tags = []
@@ -865,7 +893,13 @@ class LectureManageExercisesState(FilterMixin, SessionState):
         with rx.session() as session:
             exercise = session.exec(select(Exercise).where(Exercise.id == id)).first()
             if exercise is None or exercise.lecture_id != self.current_lecture_id:
-                return rx.redirect(routes.MY_LECTURES)
+                return rx.toast.error(
+                    BT.exercise_does_not_exist_anymore(self.language),
+                    duration=7000,
+                    position="bottom-center",
+                    invert=True,
+                )
+
             session.delete(exercise)
             session.commit()
         self.load_exercises()
@@ -877,7 +911,7 @@ class LectureManageExercisesState(FilterMixin, SessionState):
             invert=True,
         )
 
-    def load_exercise(self, exercise: Exercise):
+    def _load_exercise(self, exercise: Exercise):
         """load the exercise into the state variables."""
         # load the exercise from the state variable so it also contains the tags.
         # Because the argument exercise for some reason does not have the tags loaded.
@@ -885,14 +919,21 @@ class LectureManageExercisesState(FilterMixin, SessionState):
             if e.id == exercise.id:
                 exercise = self.exercises[i]
                 break
-        self.current_exercise = exercise
+
+        self.edited_exercise_id = exercise.id
+        self.edited_exercise_title = exercise.title
+        self.edited_exercise_description = exercise.description
         self.current_prompt_id = str(exercise.prompt_id or "")
         self.lesson_context = exercise.lesson_context
         self.selected_tags = [tag.name for tag in exercise.tags]
         self.lesson_file_name = ""  # reset lesson_file_name
         self.current_hidden_state = exercise.is_hidden
         self.current_deadline = (
-            exercise.deadline.strftime("%Y-%m-%dT%H:%M") if exercise.deadline else ""
+            to_tz_aware(exercise.deadline)
+            .astimezone(ZoneInfo(gv.TIME_ZONE))
+            .strftime("%Y-%m-%dT%H:%M")
+            if exercise.deadline
+            else ""
         )
         self.current_days_to_complete = (
             str(exercise.days_to_complete) if exercise.days_to_complete else ""
@@ -920,7 +961,7 @@ class LectureManageExercisesState(FilterMixin, SessionState):
     @rx.event
     def open_edit_dialog(self, exercise: Exercise):
         """Open the edit dialog for an exercise."""
-        self.load_exercise(exercise)
+        self._load_exercise(exercise)
         self.edit_exercise_dialog_is_open = True
 
     @rx.event
@@ -928,19 +969,20 @@ class LectureManageExercisesState(FilterMixin, SessionState):
         """Close the add/edit dialog."""
         self.add_exercise_dialog_is_open = False
         self.edit_exercise_dialog_is_open = False
+        self.reset_exercise_form()
 
-    def get_deadline_and_days_to_complete(self):
+    def _get_deadline_and_days_to_complete(
+        self,
+    ) -> tuple[rx.event.EventSpec | None, datetime | None, int | None]:
         """
         set deadline and days to complete if use_deadline is True
         returns a tuple of (alert, deadline, days_to_complete)
         """
         deadline = None
         days_to_complete = None
+
         if self.use_deadline:
-            if self.current_deadline != "" and self.current_days_to_complete != "":
-                deadline = self.current_deadline
-                days_to_complete = int(self.current_days_to_complete)
-            else:
+            if not self.current_deadline or not self.current_days_to_complete:
                 return (
                     rx.window_alert(
                         "Please enter both a deadline and days to complete."
@@ -948,6 +990,13 @@ class LectureManageExercisesState(FilterMixin, SessionState):
                     None,
                     None,
                 )
+
+            deadline = datetime.fromisoformat(self.current_deadline)
+            # The datetime set via the UI does not have a timezone specified, so we
+            # explicitly need to set it here.
+            deadline = deadline.replace(tzinfo=ZoneInfo(gv.TIME_ZONE))
+            days_to_complete = int(self.current_days_to_complete)
+
         return None, deadline, days_to_complete
 
 
