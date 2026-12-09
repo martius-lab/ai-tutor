@@ -231,9 +231,9 @@ def _badges(
 ) -> list[EvaluationBadge]:
     """Show the actual turn diagnosis, level transition and selected policy."""
     level = str(trace.get("current_question_level") or "")
-    # Every persisted trace has a `concept_label` (see `DiagnosisTrace`).
-    same_concept = previous is not None and previous.get("concept_label") == trace.get(
-        "concept_label"
+    # Every persisted trace has a `concept_label` (see `build_turn_trace_entry`).
+    same_concept = (
+        previous is not None and previous["concept_label"] == trace["concept_label"]
     )
     previous_of_concept = previous if same_concept else None
     diagnosis = trace.get("latest_turn_diagnosis")

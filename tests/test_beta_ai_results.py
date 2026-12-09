@@ -84,15 +84,21 @@ def test_evaluations_match_snapshot_answers_and_stop_at_later_traces():
     session.exec.return_value.all.return_value = [
         SimpleNamespace(
             student_answer="Answer",
-            trace_entry={"final_pattern": "correct_but_incomplete"},
+            trace_entry={
+                "concept_label": "Loops",
+                "final_pattern": "correct_but_incomplete",
+            },
         ),
         SimpleNamespace(
             student_answer="Answer",
-            trace_entry={"final_pattern": "sufficient_for_completion"},
+            trace_entry={
+                "concept_label": "Loops",
+                "final_pattern": "sufficient_for_completion",
+            },
         ),
         SimpleNamespace(
             student_answer="Later unsubmitted answer",
-            trace_entry={"final_pattern": "off_task"},
+            trace_entry={"concept_label": "Loops", "final_pattern": "off_task"},
         ),
     ]
     result = BetaExerciseResult(id=1, userinfo_id=1, beta_exercise_id=2)
