@@ -28,9 +28,8 @@ from aitutor.utilities.helper_functions import deadline_sort_key
         ),
     ],
 )
-def test_shared_deadline_sorting_keeps_original_normalization(deadline, expected):
+def test_shared_deadline_sorting_compares_naive_and_aware_deadlines(deadline, expected):
     assert deadline_sort_key(deadline) == expected
-    assert deadline_sort_key(deadline).tzinfo == ZoneInfo(TIME_ZONE)
 
 
 def exercise_card(*, beta: bool, overdue: bool, submitted: bool) -> ExerciseCard:
@@ -79,3 +78,19 @@ def test_home_counts_submitted_cards_from_both_ai_types():
     ]
     assert state.completed_exercises_num == 2
     assert state.progress_value == 66
+
+
+def test_next_deadline_keeps_the_point_in_time_of_aware_deadlines():
+    # Classic deadlines come from a timestamptz column, i.e. as UTC times.
+    init_kwargs: dict[str, Any] = {"_reflex_internal_init": True}
+    state = HomeState(**init_kwargs)
+    state.exercise_cards = [
+        HomeExerciseCard(
+            "Classic",
+            datetime(2099, 1, 1, 11, tzinfo=UTC),
+            False,
+            False,
+            f"{routes.CHAT}/1",
+        ),
+    ]
+    assert state.next_deadline_task == "Classic – 01.01.2099, 12:00"

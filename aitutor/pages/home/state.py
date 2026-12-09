@@ -20,7 +20,7 @@ from aitutor.models import (
     Lecture,
     LinkUserLecture,
 )
-from aitutor.utilities.helper_functions import deadline_sort_key
+from aitutor.utilities.helper_functions import deadline_sort_key, to_tz_aware
 
 
 @dataclass
@@ -224,7 +224,7 @@ class ExerciseProgressMixin(rx.State, mixin=True):
             if exercise.deadline is None or exercise.is_submitted:
                 continue
 
-            deadline = exercise.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
+            deadline = to_tz_aware(exercise.deadline)
             if deadline > time_now:
                 tasks.append((exercise.title, deadline))
 
@@ -232,7 +232,8 @@ class ExerciseProgressMixin(rx.State, mixin=True):
             return ""
 
         title, deadline = min(tasks, key=lambda t: t[1])
-        return f"{title} – {deadline.strftime('%d.%m.%Y, %H:%M')}"
+        local_deadline = deadline.astimezone(ZoneInfo(TIME_ZONE))
+        return f"{title} – {local_deadline.strftime('%d.%m.%Y, %H:%M')}"
 
 
 class HomeState(ExerciseProgressMixin, SessionState):

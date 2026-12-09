@@ -24,7 +24,7 @@ from aitutor.models import (
     Tag,
 )
 from aitutor.utilities.filtering_components import FilterMixin
-from aitutor.utilities.helper_functions import deadline_sort_key
+from aitutor.utilities.helper_functions import deadline_sort_key, to_tz_aware
 from aitutor.utilities.lecture_permissions import (
     user_may_view_lecture,
     user_may_view_lecture_hidden_exercises,
@@ -145,8 +145,9 @@ class LectureExercisesState(FilterMixin, SessionState):
         time_left_strings = {}
         for exercise in self.exercise_cards:
             if exercise.deadline:
-                deadline = exercise.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
-                time_left = deadline - datetime.now(ZoneInfo(TIME_ZONE))
+                time_left = to_tz_aware(exercise.deadline) - datetime.now(
+                    ZoneInfo(TIME_ZONE)
+                )
                 if time_left.total_seconds() <= 0:
                     time_left_strings[exercise.chat_route] = ""
                 else:

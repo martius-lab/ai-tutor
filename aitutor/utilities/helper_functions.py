@@ -12,9 +12,7 @@ def deadline_sort_key(deadline: datetime | None) -> datetime:
     """Compare stored (naive) and timezone-aware deadlines consistently."""
     if deadline is None:
         return datetime.max.replace(tzinfo=ZoneInfo(TIME_ZONE))
-    if deadline.tzinfo is None:
-        return deadline.replace(tzinfo=ZoneInfo(TIME_ZONE))
-    return deadline.astimezone(ZoneInfo(TIME_ZONE))
+    return to_tz_aware(deadline)
 
 
 def to_tz_aware(value: datetime) -> datetime:
