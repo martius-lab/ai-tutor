@@ -1,19 +1,43 @@
 """The state for the home page."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import reflex as rx
-from sqlmodel import and_, func, or_, select
+from sqlalchemy import Nullable
+from sqlmodel import and_, col, func, or_, select
 
 from aitutor.auth.protection import state_require_login
 from aitutor.auth.state import SessionState
 from aitutor.global_vars import TIME_ZONE
 from aitutor.models import Exercise, ExerciseResult, Lecture, LinkUserLecture
+from aitutor.utilities.exercises import (
+    ExerciseWithDeadline,
+    is_submitted,
+    next_due_exercise,
+)
+from aitutor.utilities.helper_functions import to_tz_aware
 
-ExerciseWithResult = tuple[Exercise, ExerciseResult | None]
-LectureExerciseGroup = tuple[Lecture, list[ExerciseWithResult]]
+
+@dataclass
+class ExerciseData:
+    """Bundles the data needed about an exercise for the home page."""
+
+    id: int
+    title: str
+    deadline: datetime | None
+    is_submitted: bool
+
+
+@dataclass
+class LectureExercisesData:
+    """Bundles the data needed about a lecture and its exercises for the home page."""
+
+    lecture_id: int
+    lecture_name: str
+    exercises: list[ExerciseData]
 
 
 def build_home_exercises_statement(
@@ -25,8 +49,9 @@ def build_home_exercises_statement(
 ):
     """Build the query for exercises visible on the global home page."""
     stmt = (
-        select(Exercise, ExerciseResult, Lecture)
-        .join(Lecture, Exercise.lecture_id == Lecture.id)  # type: ignore[arg-type]
+        # `Nullable` is just a type hint (can be null due to outer join)
+        select(Exercise, Nullable(ExerciseResult), Lecture)
+        .join(Lecture, col(Exercise.lecture_id) == Lecture.id)
         .join(
             ExerciseResult,
             and_(
@@ -36,10 +61,10 @@ def build_home_exercises_statement(
             isouter=True,
         )
         .where(
-            Exercise.is_hidden.is_(False),  # type: ignore[attr-defined]
+            col(Exercise.is_hidden).is_(False),
             or_(
                 Exercise.deadline == None,
-                Exercise.deadline > now,  # type: ignore[operator]
+                col(Exercise.deadline) > now,
             ),
         )
     )
@@ -55,15 +80,45 @@ def build_home_exercises_statement(
 
     return stmt.order_by(
         func.lower(Lecture.lecture_name),
-        Exercise.deadline,  # type: ignore[arg-type]
+        col(Exercise.deadline),
     )
+
+
+def _group_exercises_by_lecture(
+    rows: Sequence[tuple[Exercise, ExerciseResult | None, Lecture]],
+) -> list[LectureExercisesData]:
+    """Group exercise rows by lecture while preserving query order."""
+    grouped: dict[int, LectureExercisesData] = {}
+    for exercise, result, lecture in rows:
+        assert lecture.id is not None
+        assert exercise.id is not None
+
+        if lecture.id not in grouped:
+            grouped[lecture.id] = LectureExercisesData(
+                lecture_id=lecture.id,
+                lecture_name=lecture.lecture_name,
+                exercises=[],
+            )
+        grouped[lecture.id].exercises.append(
+            ExerciseData(
+                id=exercise.id,
+                title=exercise.title,
+                deadline=(
+                    to_tz_aware(exercise.deadline) if exercise.deadline else None
+                ),
+                is_submitted=is_submitted(result),
+            )
+        )
+    return list(grouped.values())
 
 
 class HomeState(SessionState):
     """The state for the home page."""
 
-    exercises_with_result: list[ExerciseWithResult] = []
-    lecture_exercise_groups: list[LectureExerciseGroup] = []
+    num_total_exercises: int = 0
+    num_completed_exercises: int = 0
+    next_due_exercise: ExerciseWithDeadline | None = None
+    lecture_exercise_groups: list[LectureExercisesData] = []
 
     @rx.event
     @state_require_login()
@@ -88,56 +143,14 @@ class HomeState(SessionState):
                 for exercise, result, lecture in rows
                 if exercise.is_started
             ]
-            self.exercises_with_result = [
+
+            exercises_with_result = [
                 (exercise, result) for exercise, result, _ in started_rows
             ]
-            self.lecture_exercise_groups = self._group_exercises_by_lecture(
-                started_rows
+            self.num_total_exercises = len(exercises_with_result)
+            self.num_completed_exercises = sum(
+                1 for _, result in exercises_with_result if is_submitted(result)
             )
+            self.next_due_exercise = next_due_exercise(exercises_with_result)
 
-    @rx.var
-    def completed_exercises_num(self) -> int:
-        """Number of completed exercises."""
-        return sum(
-            1
-            for _, result in self.exercises_with_result
-            if result and result.finished_conversation
-        )
-
-    @rx.var
-    def progress_value(self) -> int:
-        """Progress value for the progress bar."""
-        total = len(self.exercises_with_result)
-        return int((self.completed_exercises_num / total) * 100) if total > 0 else 100
-
-    @rx.var
-    def next_deadline_task(self) -> str:
-        """Next task with deadline."""
-        time_now = datetime.now(ZoneInfo(TIME_ZONE))
-
-        tasks = [
-            (ex.title, ex.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE)))
-            for ex, res in self.exercises_with_result
-            if ex.deadline
-            and ex.deadline.replace(tzinfo=ZoneInfo(TIME_ZONE)) > time_now
-            and not (res and res.finished_conversation)  # not submitted
-        ]
-
-        if not tasks:
-            return ""
-
-        title, deadline = min(tasks, key=lambda t: t[1])
-        return f"{title} – {deadline.strftime('%d.%m.%Y, %H:%M')}"
-
-    def _group_exercises_by_lecture(
-        self,
-        rows: Sequence[tuple[Exercise, ExerciseResult | None, Lecture]],
-    ) -> list[LectureExerciseGroup]:
-        """Group exercise rows by lecture while preserving query order."""
-        grouped: dict[int, LectureExerciseGroup] = {}
-        for exercise, result, lecture in rows:
-            assert lecture.id is not None
-            if lecture.id not in grouped:
-                grouped[lecture.id] = (lecture, [])
-            grouped[lecture.id][1].append((exercise, result))
-        return list(grouped.values())
+            self.lecture_exercise_groups = _group_exercises_by_lecture(started_rows)
