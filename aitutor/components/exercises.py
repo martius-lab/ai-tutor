@@ -3,7 +3,6 @@
 import reflex as rx
 
 import aitutor.global_vars as gv
-from aitutor import routes
 from aitutor.language_state import LanguageState
 from aitutor.utilities.exercises import ExerciseWithDeadline
 
@@ -71,7 +70,7 @@ def exercise_status_overview(
                             tz=gv.TIME_ZONE,
                         ),
                     ),
-                    href=f"{routes.CHAT}/{next_due_exercise.id}",  # type: ignore
+                    href=next_due_exercise.chat_route,  # type: ignore
                 ),
                 rx.text(LanguageState.no_upcoming_deadlines),
             ),

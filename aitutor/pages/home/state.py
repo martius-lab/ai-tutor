@@ -12,13 +12,25 @@ from sqlmodel import and_, col, func, or_, select
 from aitutor.auth.protection import state_require_login
 from aitutor.auth.state import SessionState
 from aitutor.global_vars import TIME_ZONE
-from aitutor.models import Exercise, ExerciseResult, Lecture, LinkUserLecture
+from aitutor.models import (
+    BetaExercise,
+    BetaExerciseResult,
+    Exercise,
+    ExerciseResult,
+    Lecture,
+    LinkUserLecture,
+)
 from aitutor.utilities.exercises import (
     ExerciseWithDeadline,
+    chat_route,
     is_submitted,
     next_due_exercise,
 )
-from aitutor.utilities.helper_functions import to_tz_aware
+from aitutor.utilities.helper_functions import deadline_sort_key, to_tz_aware
+
+ExerciseRow = tuple[
+    Exercise | BetaExercise, ExerciseResult | BetaExerciseResult | None, Lecture
+]
 
 
 @dataclass
@@ -29,6 +41,8 @@ class ExerciseData:
     title: str
     deadline: datetime | None
     is_submitted: bool
+    is_beta: bool
+    chat_route: str
 
 
 @dataclass
@@ -40,14 +54,14 @@ class LectureExercisesData:
     exercises: list[ExerciseData]
 
 
-def build_home_exercises_statement(
+def build_home_classic_exercises_statement(
     *,
     userinfo_id: int,
     user_id: int,
     is_global_admin: bool,
     now: datetime,
 ):
-    """Build the query for exercises visible on the global home page."""
+    """Build the query for classic exercises visible on the global home page."""
     stmt = (
         # `Nullable` is just a type hint (can be null due to outer join)
         select(Exercise, Nullable(ExerciseResult), Lecture)
@@ -84,8 +98,49 @@ def build_home_exercises_statement(
     )
 
 
+def build_home_beta_exercises_statement(
+    *,
+    userinfo_id: int,
+    user_id: int,
+    is_global_admin: bool,
+    now: datetime,
+):
+    """Build the query for level exercises visible on the global home page."""
+    stmt = (
+        # `Nullable` is just a type hint (can be null due to outer join)
+        select(BetaExercise, Nullable(BetaExerciseResult), Lecture)
+        .join(Lecture, col(BetaExercise.lecture_id) == Lecture.id)
+        .join(
+            BetaExerciseResult,
+            and_(
+                BetaExercise.id == BetaExerciseResult.beta_exercise_id,
+                BetaExerciseResult.userinfo_id == userinfo_id,
+            ),
+            isouter=True,
+        )
+        .where(
+            col(BetaExercise.is_hidden).is_(False),
+            or_(
+                BetaExercise.deadline == None,
+                col(BetaExercise.deadline) > now.replace(tzinfo=None),
+            ),
+        )
+    )
+
+    if not is_global_admin:
+        stmt = stmt.join(
+            LinkUserLecture,
+            and_(
+                LinkUserLecture.lecture_id == Lecture.id,
+                LinkUserLecture.user_id == user_id,
+            ),
+        )
+
+    return stmt
+
+
 def _group_exercises_by_lecture(
-    rows: Sequence[tuple[Exercise, ExerciseResult | None, Lecture]],
+    rows: Sequence[ExerciseRow],
 ) -> list[LectureExercisesData]:
     """Group exercise rows by lecture while preserving query order."""
     grouped: dict[int, LectureExercisesData] = {}
@@ -107,6 +162,8 @@ def _group_exercises_by_lecture(
                     to_tz_aware(exercise.deadline) if exercise.deadline else None
                 ),
                 is_submitted=is_submitted(result),
+                is_beta=isinstance(exercise, BetaExercise),
+                chat_route=chat_route(exercise),
             )
         )
     return list(grouped.values())
@@ -130,19 +187,31 @@ class HomeState(SessionState):
         assert self.authenticated_user is not None
         assert self.authenticated_user.id is not None
         with rx.session() as session:
-            stmt = build_home_exercises_statement(
+            now = datetime.now(ZoneInfo(TIME_ZONE))
+            classic_stmt = build_home_classic_exercises_statement(
                 userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
                 user_id=self.authenticated_user.id,
                 is_global_admin=self.is_global_admin,
-                now=datetime.now(ZoneInfo(TIME_ZONE)),
+                now=now,
             )
-            rows = session.exec(stmt).all()
-
-            started_rows = [
-                (exercise, result, lecture)
-                for exercise, result, lecture in rows
-                if exercise.is_started
+            beta_stmt = build_home_beta_exercises_statement(
+                userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
+                user_id=self.authenticated_user.id,
+                is_global_admin=self.is_global_admin,
+                now=now,
+            )
+            rows: list[ExerciseRow] = [
+                *session.exec(classic_stmt).all(),
+                *session.exec(beta_stmt).all(),
             ]
+
+            started_rows = sorted(
+                (row for row in rows if row[0].is_started),
+                key=lambda row: (
+                    row[2].lecture_name.lower(),
+                    deadline_sort_key(row[0].deadline),
+                ),
+            )
 
             exercises_with_result = [
                 (exercise, result) for exercise, result, _ in started_rows
