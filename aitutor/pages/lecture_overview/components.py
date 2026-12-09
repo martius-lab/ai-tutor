@@ -45,7 +45,7 @@ def lecture_information_content() -> rx.Component:
 
 def lecture_dashboard_card() -> rx.Component:
     """Render the lecture-specific dashboard card."""
-    exercises_num = LectureOverviewState.exercises_num
+    exercises_num = LectureOverviewState.exercise_cards.length()  # type: ignore
 
     return rx.card(
         rx.vstack(

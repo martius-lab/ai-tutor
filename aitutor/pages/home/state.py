@@ -6,7 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import reflex as rx
-from sqlmodel import and_, func, or_, select
+from sqlmodel import Session, and_, func, or_, select
 
 from aitutor import routes
 from aitutor.auth.protection import state_require_login
@@ -35,6 +35,7 @@ class HomeExerciseCard:
 
 
 LectureExerciseGroup = tuple[Lecture, list[HomeExerciseCard]]
+ExerciseCardRow = tuple[HomeExerciseCard, Lecture]
 
 
 def build_home_classic_exercises_statement(
@@ -43,11 +44,12 @@ def build_home_classic_exercises_statement(
     user_id: int,
     is_global_admin: bool,
     now: datetime,
+    lecture_id: int | None = None,
 ):
-    """Build the query for Classic AI exercises visible on the global home page."""
+    """Build the query for visible Classic AI exercises, optionally of one lecture."""
     stmt = (
         select(Exercise, ExerciseResult, Lecture)
-        .join(Lecture, Exercise.lecture_id == Lecture.id)  # type: ignore[arg-type]
+        .join(Lecture)
         .join(
             ExerciseResult,
             and_(
@@ -64,6 +66,8 @@ def build_home_classic_exercises_statement(
             ),
         )
     )
+    if lecture_id is not None:
+        stmt = stmt.where(Exercise.lecture_id == lecture_id)
 
     if not is_global_admin:
         stmt = stmt.join(
@@ -86,11 +90,12 @@ def build_home_beta_exercises_statement(
     user_id: int,
     is_global_admin: bool,
     now: datetime,
+    lecture_id: int | None = None,
 ):
-    """Build the query for Beta AI exercises visible on the global home page."""
+    """Build the query for visible Beta AI exercises, optionally of one lecture."""
     stmt = (
         select(BetaExercise, BetaExerciseResult, Lecture)
-        .join(Lecture, BetaExercise.lecture_id == Lecture.id)  # type: ignore[arg-type]
+        .join(Lecture)
         .join(
             BetaExerciseResult,
             and_(
@@ -107,6 +112,8 @@ def build_home_beta_exercises_statement(
             ),
         )
     )
+    if lecture_id is not None:
+        stmt = stmt.where(BetaExercise.lecture_id == lecture_id)
 
     if not is_global_admin:
         stmt = stmt.join(
@@ -123,77 +130,77 @@ def build_home_beta_exercises_statement(
     )
 
 
-class HomeState(SessionState):
-    """The state for the home page."""
+def load_exercise_cards(
+    session: Session,
+    *,
+    userinfo_id: int,
+    user_id: int,
+    is_global_admin: bool,
+    lecture_id: int | None = None,
+) -> list[ExerciseCardRow]:
+    """
+    Load the started, visible exercises of both types whose deadline is still open.
+
+    Without a lecture id, the exercises of all lectures of the user are loaded.
+    The rows are sorted by lecture name and deadline.
+    """
+    now = datetime.now(ZoneInfo(TIME_ZONE))
+    classic_stmt = build_home_classic_exercises_statement(
+        userinfo_id=userinfo_id,
+        user_id=user_id,
+        is_global_admin=is_global_admin,
+        now=now,
+        lecture_id=lecture_id,
+    )
+    beta_stmt = build_home_beta_exercises_statement(
+        userinfo_id=userinfo_id,
+        user_id=user_id,
+        is_global_admin=is_global_admin,
+        now=now,
+        lecture_id=lecture_id,
+    )
+
+    card_rows: list[ExerciseCardRow] = [
+        (
+            HomeExerciseCard(
+                title=exercise.title,
+                deadline=exercise.deadline,
+                is_beta=False,
+                is_submitted=bool(result and result.finished_conversation),
+                chat_route=f"{routes.CHAT}/{exercise.id}",
+            ),
+            lecture,
+        )
+        for exercise, result, lecture in session.exec(classic_stmt).all()
+        if exercise.is_started
+    ]
+    card_rows.extend(
+        (
+            HomeExerciseCard(
+                title=exercise.title,
+                deadline=exercise.deadline,
+                is_beta=True,
+                is_submitted=bool(result and result.finished_conversation),
+                chat_route=f"{routes.BETA_AI_CHAT}/{exercise.lecture_id}/{exercise.id}",
+            ),
+            lecture,
+        )
+        for exercise, result, lecture in session.exec(beta_stmt).all()
+        if exercise.is_started
+    )
+    card_rows.sort(
+        key=lambda row: (
+            row[1].lecture_name.lower(),
+            deadline_sort_key(row[0].deadline),
+        )
+    )
+    return card_rows
+
+
+class ExerciseProgressMixin(rx.State, mixin=True):
+    """Dashboard values of the home page and the lecture overview page."""
 
     exercise_cards: list[HomeExerciseCard] = []
-    lecture_exercise_groups: list[LectureExerciseGroup] = []
-
-    @rx.event
-    @state_require_login()
-    def on_load(self):
-        """Load exercises when the home page is loaded."""
-        self._global_load()
-
-        assert self._authenticated_user_info is not None
-        assert self.authenticated_user is not None
-        assert self.authenticated_user.id is not None
-        now = datetime.now(ZoneInfo(TIME_ZONE))
-        with rx.session() as session:
-            classic_stmt = build_home_classic_exercises_statement(
-                userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
-                user_id=self.authenticated_user.id,
-                is_global_admin=self.is_global_admin,
-                now=now,
-            )
-            classic_rows = session.exec(classic_stmt).all()
-
-            beta_stmt = build_home_beta_exercises_statement(
-                userinfo_id=self._authenticated_user_info.id,  # type: ignore[arg-type]
-                user_id=self.authenticated_user.id,
-                is_global_admin=self.is_global_admin,
-                now=now,
-            )
-            beta_rows = session.exec(beta_stmt).all()
-
-            started_rows = [
-                (
-                    HomeExerciseCard(
-                        title=exercise.title,
-                        deadline=exercise.deadline,
-                        is_beta=False,
-                        is_submitted=bool(result and result.finished_conversation),
-                        chat_route=f"{routes.CHAT}/{exercise.id}",
-                    ),
-                    lecture,
-                )
-                for exercise, result, lecture in classic_rows
-                if exercise.is_started
-            ]
-            started_rows.extend(
-                (
-                    HomeExerciseCard(
-                        title=exercise.title,
-                        deadline=exercise.deadline,
-                        is_beta=True,
-                        is_submitted=bool(result and result.finished_conversation),
-                        chat_route=f"{routes.BETA_AI_CHAT}/{exercise.lecture_id}/{exercise.id}",
-                    ),
-                    lecture,
-                )
-                for exercise, result, lecture in beta_rows
-                if exercise.is_started
-            )
-            started_rows.sort(
-                key=lambda row: (
-                    row[1].lecture_name.lower(),
-                    deadline_sort_key(row[0].deadline),
-                )
-            )
-            self.exercise_cards = [exercise for exercise, _ in started_rows]
-            self.lecture_exercise_groups = self._group_exercises_by_lecture(
-                started_rows
-            )
 
     @rx.var
     def completed_exercises_num(self) -> int:
@@ -227,9 +234,35 @@ class HomeState(SessionState):
         title, deadline = min(tasks, key=lambda t: t[1])
         return f"{title} – {deadline.strftime('%d.%m.%Y, %H:%M')}"
 
+
+class HomeState(ExerciseProgressMixin, SessionState):
+    """The state for the home page."""
+
+    lecture_exercise_groups: list[LectureExerciseGroup] = []
+
+    @rx.event
+    @state_require_login()
+    def on_load(self):
+        """Load exercises when the home page is loaded."""
+        self._global_load()
+
+        assert self._authenticated_user_info is not None
+        assert self._authenticated_user_info.id is not None
+        assert self.authenticated_user is not None
+        assert self.authenticated_user.id is not None
+        with rx.session() as session:
+            card_rows = load_exercise_cards(
+                session,
+                userinfo_id=self._authenticated_user_info.id,
+                user_id=self.authenticated_user.id,
+                is_global_admin=self.is_global_admin,
+            )
+        self.exercise_cards = [exercise for exercise, _ in card_rows]
+        self.lecture_exercise_groups = self._group_exercises_by_lecture(card_rows)
+
     def _group_exercises_by_lecture(
         self,
-        rows: Sequence[tuple[HomeExerciseCard, Lecture]],
+        rows: Sequence[ExerciseCardRow],
     ) -> list[LectureExerciseGroup]:
         """Group exercise rows by lecture while preserving query order."""
         grouped: dict[int, LectureExerciseGroup] = {}
