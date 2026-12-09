@@ -33,7 +33,8 @@ Fill out the form:
   about, etc.).  You can use Markdown for basic formatting.
 - **Check Conversation Prompt:** The prompt used for checking if exercises can be
   submitted.  If you just get started, do not worry about this, the default should be
-  good.  You can still modify this later, if you want. This field does not need to be changed for **Level AI** exercises.
+  good.  You can still modify this later, if you want.  This is only used for *classic*
+  exercises.
 
 After submitting the form, you will directly enter the newly added lecture.  If you want
 to change any of the information you just entered into the form, you can do so on the
@@ -85,91 +86,89 @@ There are two ways to remove a member from a lecture:
 To create new exercises, go to the "Manage Exercises" tab of your lecture and click the
 "Add Exercise" button.
 
-In **Classic AI**, the students explain the question from the exercise to the AI
-agent, which asks questions and provides hints. In **Level AI**, they practise selected topics step
-by step, moving from explaining an idea to giving reasons and applying it. Both
-types can be used in the same lecture. Title and description are shown to the
-students in both modes.
+There are two exercise types.  In **classic exercises**, the students explain the
+question from the exercise to the AI agent, which asks questions and provides hints.  In
+**level exercises**, they practise selected topics step by step, moving from explaining
+an idea to giving reasons and applying it.  Both types can be used in the same lecture.
+See [Exercise types](exercise_types.md) for a comparison.
 
-### Prepare a Classic AI exercise
+### Prepare a classic exercise
 
-Title and description are shown to the students when they work on the exercise.
-The **Lesson context** is hidden from the student but provided to the AI as
-additional context. The lecturer can paste relevant excerpts of the lecture script
-here or upload a PDF with the context.
+Title and description will be shown to the students when they work on the exercise.  The
+"Lesson context" is hidden from the student but provided to the AI as additional
+context.  You can, for example, paste relevant excerpts of your lecture script here.
+Alternatively, you can upload a PDF with the context.
+**Please limit the context to what is actually relevant for the exercise as everything
+included here will add to the token usage when working on the exercise.**
 
-The context should be limited to what is actually relevant for the exercise, as
-everything included here adds to the token usage when working on the exercise.
+**Prompt:** You can choose a custom prompt for the exercise.  A prompt is
+an instruction for the AI. If you are just getting started, we recommend, that you stick to the default.
 
-**Prompt:** The lecturer can choose a custom prompt for the exercise. A prompt is
-an instruction for the AI. For the first exercise, the default is recommended.
+### Prepare a level exercise
 
-### Prepare a Level AI exercise
-
-1. The lecturer uploads one or more PDFs with the relevant lecture material and
-   checks the text preview to make sure the content has been read correctly.
-2. The lecturer enters a title and an optional description indicating what the
-   students should focus on.
-3. The lecturer clicks **Generate Concepts**. The AI proposes topics and what the
-   students should understand about each one, reducing manual preparation.
-4. The lecturer reviews and edits the suggestions before saving:
+1. Upload one or more PDFs with the relevant lecture material and check the text
+   preview to make sure the content has been read correctly.
+2. Enter a title and an optional description indicating what the students should
+   focus on.  Title and description will be shown to the students.
+3. Click **Generate Concepts**.  The AI proposes topics and what the students should
+   understand about each one, reducing manual preparation.
+4. Review and edit the suggestions before saving:
    - **Concepts** are the topics students will work through.
    - **Core points** are the key ideas their explanations should cover.
    - **Misconceptions** are common misunderstandings the tutor should watch for.
-5. The lecturer sets any deadline and tags, then saves the exercise.
+5. Set a deadline and tags if needed, then save the exercise.
 
 For example, for a topic on *correlation and causation*, a key idea could be
-"a correlation alone does not show that one factor causes another". A common
+"a correlation alone does not show that one factor causes another".  A common
 misunderstanding could be "if two things occur together, one must cause the other".
-The lecturer adapts the wording and examples to the course.
+Adapt the wording and examples to your course.
 
-**A small, focused exercise is a suitable starting point.** The lecturer checks
-that the suggestions are correct, removes topics outside the scope of the exercise,
-and adds anything important that is missing. The requested number of suggestions
-is a guide rather than an exact count.
+**A small, focused exercise is a suitable starting point.**  Check that the suggestions
+are correct, remove topics outside the scope of the exercise, and add anything important
+that is missing.  The requested number of suggestions is a guide rather than an exact
+count.
 
-Level AI does not require a custom prompt. The lecturer's main preparation is
-reviewing the topics and key ideas that the students will practise.
+Your main preparation is reviewing the topics and key ideas that the students will
+practise.
+
+Once someone has started a chat, you can no longer change the description, source
+material, or topics and their key ideas.  This prevents changing what students are
+expected to learn partway through an exercise.  The title, visibility, deadline, working
+period, and tags can still be changed.  So please review the content before the students
+begin.  Note that trying the exercise yourself also starts a chat and locks the learning
+content.
 
 ### Availability and organisation
 
-
-**Deadline (both modes):** If the lecturer sets a deadline, the students cannot submit
-their conversations after it (they can still talk with the AI tutor,
-though, e.g. to repeat exercises as exam preparation).
-The lecturer also sets the number of days available for working on the exercise.
-The exercise will automatically be hidden until the specified
+**Deadline (both types):** If you set a deadline for the exercise, students will not be
+able to submit their conversations anymore after the deadline (they can still talk with
+the AI tutor, though, e.g. to repeat exercises as exam preparation).
+When setting a deadline, you also have to set a period of days, the students have to
+work on the exercise.  The exercise will automatically be hidden until the specified
 number of days before the deadline.
 
-
-**Tags (both modes):** Adding tags can help organize exercises. They may be used to
-link exercises to specific lectures or to distinguish optional from mandatory exercises.
-The lecturer can create tags within the lecture and choose how to use them.
-
-For Level AI, once someone has started a chat, the lecturer can no longer change the
-description, source material, or topics and their key ideas. This prevents changing
-what students are expected to learn partway through an exercise. The title,
-visibility, deadline, working period, and tags can still be changed.
-The lecturer reviews the content before the students begin. Trying the exercise
-as the lecturer also starts a chat and locks the learning content.
+**Tags (both types):** Adding tags can help organize exercises.  They may be used, for
+example, to link exercises to specific lectures or to distinguish optional from
+mandatory exercises.  You can add arbitrary tags within your lecture, so it is up to
+you how you use them.
 
 
 ## Working on exercises and reviewing submissions
 
 All members of a lecture can see the exercises in the "Exercises" tab and work on them.
 
-- **Classic AI:** When the student thinks the question of the exercise is explained
+- **Classic exercises:** When the student thinks the question of the exercise is explained
   well enough, they can click **Check conversation**. A second AI agent checks the
   conversation and gives feedback on whether the exercise was solved correctly or
   not. If the check passes, the student can submit the conversation.
-- **Level AI:** Students work through each topic in three stages: **explain the
+- **Level exercises:** Students work through each topic in three stages: **explain the
   idea**, **give reasons**, and **apply or compare it**. If an explanation leaves
   out an important idea or shows a misunderstanding, the tutor asks a follow-up
   question. Students should answer in their own words; requesting a hint alone
   does not complete a stage. Once all topics are completed, they can submit without
   requesting a separate final check.
 
-In both modes, the student must explicitly submit the conversation. It then appears
+For both types, the student must explicitly submit the conversation. It then appears
 in the lecture's **Submissions** tab (visible to owners and tutors) for review.
 
 The submission is a copy of the conversation at the time the student submits it.

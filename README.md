@@ -2,10 +2,10 @@
 
 AI Tutor is a web-based platform that supports professors and universities in providing students with automated and AI-supported exercises.
 
-- **Classic AI:** The students explain the question from the exercise to the AI agent. The AI then helps the student to understand the topic by asking questions and providing hints. Once the student thinks that the exercise is solved, a second AI agent checks the conversation and gives feedback on whether the exercise was solved correctly or not.
-- **Level AI:** The students work through selected topics step by step: first explaining an idea, then giving reasons, and finally applying or comparing it. This format helps the students practise each topic in more depth, with follow-up questions about gaps in their explanations.
+Two different exercise types are supported:
 
-In both modes, tutors and administrators have special roles that allow them to review submitted conversations and provide additional feedback if necessary.
+- **Classic exercises:** The students explain the question from the exercise to the AI agent. The AI then helps the student to understand the topic by asking questions and providing hints. Once the student thinks that the exercise is solved, a second AI agent checks the conversation and gives feedback on whether the exercise was solved correctly or not.
+- **Level exercises:** The students work through selected topics step by step: first explaining an idea, then giving reasons, and finally applying or comparing it. This format helps the students practise each topic in more depth, with follow-up questions about gaps in their explanations.
 
 
 # Installation

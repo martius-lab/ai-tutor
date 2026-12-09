@@ -46,18 +46,18 @@ We support multiple languages in the application. To do that, every string that 
 ## Database Models
 The database models are located in `aitutor/models.py`. Here, every class represents a table in the database. The attributes of the classes represent the columns of the tables.
 
-## Tutor modes: Classic AI and Level AI
+## Exercise types: classic and level
 
-**Classic AI** uses an exercise prompt and chat history to generate tutor replies;
+**Classic exercises** use an exercise prompt and chat history to generate tutor replies;
 a separate LLM checks the conversation on request. The flow is implemented in
 `aitutor/pages/chat/state.py`.
 
-**Level AI** separates language processing from learning control. Its flow is:
+**Level exercises** separate language processing from learning control. Their flow is:
 LLM diagnosis → rule-based validation → saved student model → teaching policy →
 LLM-generated feedback and question. The student model stores accepted evidence,
 misconceptions, and passed levels per concept. Application rules, not the tutor's wording, determine progression.
 
-The UI name is Level AI, but the code still uses `beta_ai` / `Beta*`:
+In the UI, level exercises are labelled "Level AI", but the code still uses `beta_ai` / `Beta*`:
 
 - `aitutor/pages/lecture_manage_exercises/level_ai_builder_*.py`: PDF-based exercise
   creation and concept review, embedded in Manage Exercises.
@@ -68,9 +68,9 @@ The UI name is Level AI, but the code still uses `beta_ai` / `Beta*`:
   learning state; `policy.py` selects the teaching action; `tutor_turn.py` generates
   the next reply.
 
-Both modes use the shared API credentials. Classic AI uses `response_ai_model`
-and `check_ai_model`; Level AI uses `level_ai_model`. Their exercise and result
-models in `aitutor/models.py` are separate. Level AI additionally stores per-turn
+Both types use the shared API credentials. Classic exercises use `response_ai_model`
+and `check_ai_model`; level exercises use `level_ai_model`. Their exercise and result
+models in `aitutor/models.py` are separate. Level exercises additionally store per-turn
 traces so diagnosis, validation, and policy decisions can be inspected with the
 tools in `aitutor/pages/beta_ai_diagnosis_lab/` and `aitutor/pages/beta_ai_trace_logs/`.
 
