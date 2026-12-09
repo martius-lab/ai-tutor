@@ -7,9 +7,8 @@ import reflex as rx
 import sqlalchemy
 from reflex_local_auth.user import LocalUser
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, and_, func, or_, select
+from sqlmodel import Session, func, or_, select
 
-import aitutor.global_vars as gv
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
@@ -24,7 +23,14 @@ from aitutor.models import (
     Tag,
     UserInfo,
 )
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.search.query import (
+    SearchFields,
+    any_contains,
+    any_of,
+    build_search_condition,
+    contains,
+)
+from aitutor.search.state import SearchKey, SearchMixin
 from aitutor.utilities.lecture_permissions import user_may_view_lecture_submissions
 
 
@@ -62,18 +68,39 @@ def beta_submission_table_row(
     )
 
 
-class LectureSubmissionsState(FilterMixin, SessionState):
+class LectureSubmissionsState(SearchMixin, SessionState):
     """State for the lecture-specific submissions page."""
 
     current_lecture_id: int | None = None
     table_rows: list[LectureSubmissionTableRow]
 
-    # valid search keys. overrides the var from FilterMixin
-    search_keys: list[str] = [
-        gv.SEARCH_USER_KEY,
-        gv.SEARCH_EXERCISE_KEY,
-        gv.SEARCH_TAG_KEY,
-    ]
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        username = contains(LocalUser.username)
+        exercise_title = contains(Exercise.title)
+        exercise_tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.USER: username,
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.FREE_TEXT: any_of(username, exercise_title, exercise_tag),
+        }
+
+    @classmethod
+    def _beta_search_fields(cls) -> SearchFields:
+        """The same search fields as `_search_fields`, for level exercises."""
+        username = contains(LocalUser.username)
+        exercise_title = contains(BetaExercise.title)
+        exercise_tag = any_contains(BetaExercise.tags, Tag.name)
+
+        return {
+            SearchKey.USER: username,
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.FREE_TEXT: any_of(username, exercise_title, exercise_tag),
+        }
 
     @rx.event
     @state_require_lecture_role(LectureRole.TUTOR)
@@ -115,7 +142,7 @@ class LectureSubmissionsState(FilterMixin, SessionState):
     @rx.event
     @state_require_lecture_role(LectureRole.TUTOR)
     def load_filtered_data(self):
-        """Implements the abstract method from FilterMixin."""
+        """Implements the abstract method from SearchMixin."""
         self.load_submissions()
 
     def load_submissions(self):
@@ -170,32 +197,7 @@ class LectureSubmissionsState(FilterMixin, SessionState):
             )
         )
 
-        # filter with search values
-        if self.search_values:
-            search_conditions = []
-            for key, value in self.search_values:
-                match key:
-                    case gv.SEARCH_USER_KEY:
-                        search_conditions.append(
-                            LocalUser.username.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_EXERCISE_KEY:
-                        search_conditions.append(
-                            Exercise.title.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_TAG_KEY:
-                        search_conditions.append(
-                            Exercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                        )
-                    case _:
-                        search_conditions.append(
-                            sqlalchemy.or_(
-                                LocalUser.username.ilike(f"%{value}%"),  # type: ignore
-                                Exercise.title.ilike(f"%{value}%"),  # type: ignore
-                                Exercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                            )
-                        )
-            stmt = stmt.where(and_(*search_conditions))
+        stmt = stmt.where(self._search_condition())
 
         # get submissions from db
         return [
@@ -232,31 +234,9 @@ class LectureSubmissionsState(FilterMixin, SessionState):
             )
         )
 
-        beta_search_conditions = []
-        for key, value in self.search_values:
-            match key:
-                case gv.SEARCH_USER_KEY:
-                    beta_search_conditions.append(
-                        LocalUser.username.ilike(f"%{value}%")  # type: ignore
-                    )
-                case gv.SEARCH_EXERCISE_KEY:
-                    beta_search_conditions.append(
-                        BetaExercise.title.ilike(f"%{value}%")  # type: ignore
-                    )
-                case gv.SEARCH_TAG_KEY:
-                    beta_search_conditions.append(
-                        BetaExercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                    )
-                case _:
-                    beta_search_conditions.append(
-                        or_(
-                            LocalUser.username.ilike(f"%{value}%"),  # type: ignore
-                            BetaExercise.title.ilike(f"%{value}%"),  # type: ignore
-                            BetaExercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                        )
-                    )
-        if beta_search_conditions:
-            beta_stmt = beta_stmt.where(and_(*beta_search_conditions))
+        beta_stmt = beta_stmt.where(
+            build_search_condition(self.search_terms, self._beta_search_fields())
+        )
 
         return [
             beta_submission_table_row(

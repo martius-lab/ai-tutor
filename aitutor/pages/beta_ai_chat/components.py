@@ -365,6 +365,7 @@ def beta_submission_status() -> rx.Component:
                         rx.moment(
                             date=BetaAIChatState.submit_time_stamp,
                             format=gv.MOMENT_DEADLINE_FORMAT,
+                            tz=gv.TIME_ZONE,
                         ),
                     ),
                     color_scheme="green",

@@ -1,7 +1,6 @@
 """Regression tests for the shared Classic and Level AI exercise views."""
 
 from datetime import UTC, datetime
-from typing import Any
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
@@ -9,8 +8,9 @@ import pytest
 
 from aitutor import routes
 from aitutor.global_vars import TIME_ZONE
-from aitutor.pages.home.state import HomeExerciseCard, HomeState
+from aitutor.models import BetaExercise, Exercise
 from aitutor.pages.lecture_exercises.state import ExerciseCard, LectureExercisesState
+from aitutor.utilities.exercises import ExerciseWithDeadline, next_due_exercise
 from aitutor.utilities.helper_functions import deadline_sort_key
 
 
@@ -67,30 +67,24 @@ def test_expired_exercises_keep_chat_routes_and_existing_filters(beta):
     assert state.closed_deadline_exercises == []
 
 
-def test_home_counts_submitted_cards_from_both_ai_types():
-    # Reflex's internal initialization flag is absent from its generated signature.
-    init_kwargs: dict[str, Any] = {"_reflex_internal_init": True}
-    state = HomeState(**init_kwargs)
-    state.exercise_cards = [
-        HomeExerciseCard("Classic", None, False, True, f"{routes.CHAT}/1"),
-        HomeExerciseCard("Level", None, True, True, f"{routes.BETA_AI_CHAT}/2/1"),
-        HomeExerciseCard("Open", None, True, False, f"{routes.BETA_AI_CHAT}/2/2"),
-    ]
-    assert state.completed_exercises_num == 2
-    assert state.progress_value == 66
-
-
-def test_next_deadline_keeps_the_point_in_time_of_aware_deadlines():
-    # Classic deadlines come from a timestamptz column, i.e. as UTC times.
-    init_kwargs: dict[str, Any] = {"_reflex_internal_init": True}
-    state = HomeState(**init_kwargs)
-    state.exercise_cards = [
-        HomeExerciseCard(
-            "Classic",
-            datetime(2099, 1, 1, 11, tzinfo=UTC),
-            False,
-            False,
-            f"{routes.CHAT}/1",
-        ),
-    ]
-    assert state.next_deadline_task == "Classic – 01.01.2099, 12:00"
+def test_next_due_exercise_compares_both_types_and_links_level_chats():
+    # Classic deadlines come from a timestamptz column, i.e. as UTC times; level
+    # deadlines are stored without time zone and hold TIME_ZONE wall-clock time.
+    classic = Exercise(
+        id=1,
+        lecture_id=2,
+        title="Classic",
+        deadline=datetime(2099, 1, 1, 11, tzinfo=UTC),
+    )
+    level = BetaExercise(
+        id=3,
+        lecture_id=2,
+        title="Level",
+        deadline=datetime(2099, 1, 1, 11, 30, tzinfo=UTC).replace(tzinfo=None),
+    )
+    assert next_due_exercise([(classic, None), (level, None)]) == ExerciseWithDeadline(
+        3,
+        "Level",
+        datetime(2099, 1, 1, 11, 30, tzinfo=ZoneInfo(TIME_ZONE)),
+        f"{routes.BETA_AI_CHAT}/2/3",
+    )

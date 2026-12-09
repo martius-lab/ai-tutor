@@ -7,9 +7,8 @@ from zoneinfo import ZoneInfo
 
 import reflex as rx
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, and_, func, or_, select
+from sqlmodel import Session, and_, func, select
 
-import aitutor.global_vars as gv
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
@@ -23,7 +22,14 @@ from aitutor.models import (
     LectureRole,
     Tag,
 )
-from aitutor.utilities.filtering_components import FilterMixin
+from aitutor.search.query import (
+    SearchFields,
+    any_contains,
+    any_of,
+    build_search_condition,
+    contains,
+)
+from aitutor.search.state import SearchKey, SearchMixin
 from aitutor.utilities.helper_functions import deadline_sort_key, to_tz_aware
 from aitutor.utilities.lecture_permissions import (
     user_may_view_lecture,
@@ -48,7 +54,7 @@ class ExerciseCard:
     chat_route: str
 
 
-class LectureExercisesState(FilterMixin, SessionState):
+class LectureExercisesState(SearchMixin, SessionState):
     """State for managing exercises belonging to one lecture."""
 
     _lecture_id: int
@@ -60,12 +66,33 @@ class LectureExercisesState(FilterMixin, SessionState):
     show_submitted_exercises: bool = True
     show_closed_exercises: bool = True
 
-    # valid search keys. overrides the var from FilterMixin
-    search_keys: list[str] = [
-        gv.SEARCH_EXERCISE_TITLE_KEY,
-        gv.SEARCH_EXERCISE_DESCRIPTION_KEY,
-        gv.SEARCH_TAG_KEY,
-    ]
+    @override
+    @classmethod
+    def _search_fields(cls) -> SearchFields:
+        title = contains(Exercise.title)
+        description = contains(Exercise.description)
+        tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.TITLE: title,
+            SearchKey.DESCRIPTION: description,
+            SearchKey.TAG: tag,
+            SearchKey.FREE_TEXT: any_of(title, description, tag),
+        }
+
+    @classmethod
+    def _beta_search_fields(cls) -> SearchFields:
+        """The same search fields as `_search_fields`, for level exercises."""
+        title = contains(BetaExercise.title)
+        description = contains(BetaExercise.description)
+        tag = any_contains(BetaExercise.tags, Tag.name)
+
+        return {
+            SearchKey.TITLE: title,
+            SearchKey.DESCRIPTION: description,
+            SearchKey.TAG: tag,
+            SearchKey.FREE_TEXT: any_of(title, description, tag),
+        }
 
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
@@ -136,7 +163,7 @@ class LectureExercisesState(FilterMixin, SessionState):
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
     def load_filtered_data(self):
-        """implements the abstract method from FilterMixin"""
+        """implements the abstract method from SearchMixin"""
         self.load_exercises()
 
     @rx.event
@@ -208,34 +235,7 @@ class LectureExercisesState(FilterMixin, SessionState):
         if not show_hidden_exercises:
             stmt = stmt.where(Exercise.is_hidden == False)  # noqa: E712
 
-        # filtering logic
-        if self.search_values:
-            search_conditions = []
-            for key, value in self.search_values:
-                match key:
-                    case gv.SEARCH_EXERCISE_TITLE_KEY:
-                        search_conditions.append(
-                            Exercise.title.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_EXERCISE_DESCRIPTION_KEY:
-                        search_conditions.append(
-                            Exercise.description.ilike(f"%{value}%")  # type: ignore
-                        )
-                    case gv.SEARCH_TAG_KEY:
-                        search_conditions.append(
-                            Exercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                        )
-                    case _:
-                        # Default search across title, description and tags
-                        search_conditions.append(
-                            or_(
-                                Exercise.title.ilike(f"%{value}%"),  # type: ignore
-                                Exercise.description.ilike(f"%{value}%"),  # type: ignore
-                                Exercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                            )
-                        )
-            # Apply all conditions with AND
-            stmt = stmt.where(and_(*search_conditions))
+        stmt = stmt.where(self._search_condition())
 
         # Load Classic AI exercises.
         exercises_with_result = session.exec(
@@ -298,24 +298,9 @@ class LectureExercisesState(FilterMixin, SessionState):
         if not show_hidden_exercises:
             stmt = stmt.where(BetaExercise.is_hidden == False)  # noqa: E712
 
-        for key, value in self.search_values:
-            match key:
-                case gv.SEARCH_EXERCISE_TITLE_KEY:
-                    stmt = stmt.where(BetaExercise.title.ilike(f"%{value}%"))  # type: ignore
-                case gv.SEARCH_EXERCISE_DESCRIPTION_KEY:
-                    stmt = stmt.where(BetaExercise.description.ilike(f"%{value}%"))  # type: ignore
-                case gv.SEARCH_TAG_KEY:
-                    stmt = stmt.where(
-                        BetaExercise.tags.any(Tag.name.ilike(f"%{value}%"))  # type: ignore
-                    )
-                case _:
-                    stmt = stmt.where(
-                        or_(
-                            BetaExercise.title.ilike(f"%{value}%"),  # type: ignore
-                            BetaExercise.description.ilike(f"%{value}%"),  # type: ignore
-                            BetaExercise.tags.any(Tag.name.ilike(f"%{value}%")),  # type: ignore
-                        )
-                    )
+        stmt = stmt.where(
+            build_search_condition(self.search_terms, self._beta_search_fields())
+        )
 
         cards = []
         for exercise, result in session.exec(stmt).all():
@@ -327,7 +312,9 @@ class LectureExercisesState(FilterMixin, SessionState):
                     id=exercise.id,
                     title=exercise.title,
                     description=exercise.description,
-                    deadline=exercise.deadline,
+                    deadline=(
+                        to_tz_aware(exercise.deadline) if exercise.deadline else None
+                    ),
                     deadline_exceeded=exercise.deadline_exceeded,
                     is_hidden=exercise.is_hidden or not exercise.is_started,
                     is_beta=True,
