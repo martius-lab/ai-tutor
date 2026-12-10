@@ -2,7 +2,6 @@
 
 import reflex as rx
 import reflex_local_auth
-from reflex_local_auth.pages.components import MIN_WIDTH
 
 from aitutor import components, routes
 from aitutor.language_state import LanguageState
@@ -107,7 +106,6 @@ def login_form() -> rx.Component:
                 rx.link(LanguageState.register, href=routes.REGISTER),
                 width="100%",
             ),
-            min_width=MIN_WIDTH,
         ),
         on_submit=MyLoginState.on_submit,
     )
@@ -263,7 +261,6 @@ def register_form() -> rx.Component:
                 rx.link(LanguageState.log_in, href=routes.LOGIN),
                 width="100%",
             ),
-            min_width=MIN_WIDTH,
         ),
         on_submit=MyRegisterState.handle_custom_registration,
     )
@@ -280,7 +277,6 @@ def invalid_registration_token_error() -> rx.Component:
             role="alert",
             width="100%",
         ),
-        min_width=MIN_WIDTH,
         spacing="4",
     )
 
@@ -310,7 +306,6 @@ def registration_success_view() -> rx.Component:
             rx.link(LanguageState.log_in, href=routes.LOGIN),
             width="100%",
         ),
-        min_width=MIN_WIDTH,
         spacing="4",
     )
 
