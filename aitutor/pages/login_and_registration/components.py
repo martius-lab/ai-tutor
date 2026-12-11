@@ -2,7 +2,6 @@
 
 import reflex as rx
 import reflex_local_auth
-from reflex_local_auth.pages.components import MIN_WIDTH
 
 from aitutor import components, routes
 from aitutor.language_state import LanguageState
@@ -107,7 +106,6 @@ def login_form() -> rx.Component:
                 rx.link(LanguageState.register, href=routes.REGISTER),
                 width="100%",
             ),
-            min_width=MIN_WIDTH,
         ),
         on_submit=MyLoginState.on_submit,
     )
@@ -126,30 +124,6 @@ def register_error() -> rx.Component:
             color_scheme="red",
             role="alert",
             width="100%",
-        ),
-    )
-
-
-def register_success() -> rx.Component:
-    """Render the successful registration message."""
-    return rx.cond(
-        MyRegisterState.success,
-        rx.cond(
-            MyRegisterState.welcome_email_failed,
-            rx.callout(
-                LanguageState.successful_registration_email_failed,
-                icon="triangle_alert",
-                color_scheme="amber",
-                role="alert",
-                width="100%",
-            ),
-            rx.callout(
-                LanguageState.successful_registration_with_email,
-                icon="check",
-                color_scheme="green",
-                role="alert",
-                width="100%",
-            ),
         ),
     )
 
@@ -176,7 +150,6 @@ def register_form() -> rx.Component:
             rx.heading(LanguageState.register_heading, size="7"),
             lecturer_token_info(),
             register_error(),
-            register_success(),
             rx.input(
                 type="hidden",
                 name="language",
@@ -288,7 +261,6 @@ def register_form() -> rx.Component:
                 rx.link(LanguageState.log_in, href=routes.LOGIN),
                 width="100%",
             ),
-            min_width=MIN_WIDTH,
         ),
         on_submit=MyRegisterState.handle_custom_registration,
     )
@@ -305,15 +277,49 @@ def invalid_registration_token_error() -> rx.Component:
             role="alert",
             width="100%",
         ),
-        min_width=MIN_WIDTH,
+        spacing="4",
+    )
+
+
+def registration_success_view() -> rx.Component:
+    """Shown instead of the form after a successful registration."""
+    return rx.vstack(
+        rx.heading(LanguageState.register_heading, size="7"),
+        rx.cond(
+            MyRegisterState.welcome_email_failed,
+            rx.callout(
+                LanguageState.successful_registration_email_failed,
+                icon="triangle_alert",
+                color_scheme="amber",
+                role="alert",
+                width="100%",
+            ),
+            rx.callout(
+                LanguageState.successful_registration_with_email,
+                icon="check",
+                color_scheme="green",
+                role="alert",
+                width="100%",
+            ),
+        ),
+        rx.center(
+            rx.link(LanguageState.log_in, href=routes.LOGIN),
+            width="100%",
+        ),
         spacing="4",
     )
 
 
 def register_form_wrapper() -> rx.Component:
-    """Wrap the register form with a check for invalid registration tokens."""
+    """Show the register form, or a message for an invalid token or a finished
+    registration.
+    """
     return rx.cond(
         MyRegisterState.has_invalid_registration_token,
         invalid_registration_token_error(),
-        register_form(),
+        rx.cond(
+            MyRegisterState.success,
+            registration_success_view(),
+            register_form(),
+        ),
     )
