@@ -1,11 +1,11 @@
 """State for the user settings page."""
 
 import reflex as rx
-from reflex_local_auth import LocalUser
 
 import aitutor.global_vars as gv
 from aitutor.auth.state import SessionState
 from aitutor.language_state import BackendTranslations as BT
+from aitutor.reflex_local_auth import LocalUser
 
 
 class UserSettingsState(SessionState):

@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 
 import pydantic
 import sqlalchemy as sa
-from reflex_local_auth.user import LocalUser
 from sqlalchemy import ForeignKey as SAForeignKey
 from sqlmodel import (
     JSON,
@@ -26,6 +25,7 @@ from aitutor.global_vars import (
     TIME_ZONE,
     VERIFICATION_TOKEN_VALIDITY,
 )
+from aitutor.reflex_local_auth.user import LocalUser
 from aitutor.utilities.helper_functions import to_tz_aware
 
 # For alembic to properly work, we need to set explicit naming conventions for

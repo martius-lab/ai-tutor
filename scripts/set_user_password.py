@@ -116,10 +116,10 @@ def user_query():
     Returns:
         A SQLModel select statement yielding ``(LocalUser, UserInfo | None)`` rows.
     """
-    from reflex_local_auth.user import LocalUser
     from sqlmodel import select
 
     from aitutor.models import UserInfo
+    from aitutor.reflex_local_auth.user import LocalUser
 
     return select(LocalUser, UserInfo).join(UserInfo)
 
@@ -134,14 +134,12 @@ def main() -> int:
         print(e, file=sys.stderr)
         return 1
 
-    # Imported here, so the REFLEX_DB_URL override in connect_database is picked up and
-    # the script can print its help without loading the (slow) reflex imports.
-    from reflex_local_auth.auth_session import LocalAuthSession
-    from reflex_local_auth.user import LocalUser
     from sqlmodel import select
 
     from aitutor import global_vars as gv
     from aitutor.models import UserInfo
+    from aitutor.reflex_local_auth.auth_session import LocalAuthSession
+    from aitutor.reflex_local_auth.user import LocalUser
 
     with _session() as session:
         url = session.get_bind().engine.url

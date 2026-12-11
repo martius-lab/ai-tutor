@@ -6,7 +6,6 @@ import logging
 from typing import override
 
 import reflex as rx
-from reflex_local_auth.auth_session import LocalAuthSession
 from sqlmodel import Session, select
 
 import aitutor.global_vars as gv
@@ -14,7 +13,14 @@ from aitutor.account_emails import send_email_verification_email
 from aitutor.auth.protection import state_require_permission
 from aitutor.auth.state import SessionState
 from aitutor.language_state import BackendTranslations as BT
-from aitutor.models import GlobalPermission, Language, LocalUser, Permission, UserInfo
+from aitutor.models import (
+    GlobalPermission,
+    Language,
+    LocalUser,
+    Permission,
+    UserInfo,
+)
+from aitutor.reflex_local_auth.auth_session import LocalAuthSession
 from aitutor.search.query import SearchFields, contains
 from aitutor.search.state import SearchKey, SearchMixin
 from aitutor.utilities.accounts import is_sole_owner_of_a_lecture
