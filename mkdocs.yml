@@ -2,6 +2,7 @@ site_name: AI-Tutor
 nav:
   - Home: index.md
   - How to set up a lecture: how_to_create_lecture.md
+  - Exercise types: exercise_types.md
 
 theme:
   name: material

@@ -7,6 +7,7 @@ import reflex as rx
 import aitutor.global_vars as gv
 from aitutor import DisplayConfigState, routes
 from aitutor.components.exercises import exercise_status_overview
+from aitutor.components.level_ai_badge import classic_ai_badge, level_ai_badge
 from aitutor.language_state import LanguageState
 from aitutor.pages.home.state import ExerciseData, HomeState, LectureExercisesData
 from aitutor.pages.legal_infos.loader_functions import get_privacy_notice_short
@@ -88,7 +89,17 @@ def global_exercise_card(exercise_data: ExerciseData) -> rx.Component:
     """Render one exercise on the global home page."""
     return rx.card(
         rx.vstack(
-            rx.heading(exercise_data.title, size="4"),
+            rx.hstack(
+                rx.heading(exercise_data.title, size="4"),
+                rx.spacer(),
+                rx.cond(
+                    exercise_data.is_beta,
+                    level_ai_badge(),
+                    classic_ai_badge(),
+                ),
+                width="100%",
+                align="center",
+            ),
             rx.hstack(
                 rx.icon("calendar-clock", size=18),
                 rx.text(LanguageState.deadline, weight="bold", size="2"),
@@ -121,7 +132,7 @@ def global_exercise_card(exercise_data: ExerciseData) -> rx.Component:
         ),
         width="100%",
         variant="surface",
-        on_click=rx.redirect(f"{routes.CHAT}/{exercise_data.id}"),
+        on_click=rx.redirect(exercise_data.chat_route),
         _hover={"cursor": "pointer"},
     )
 

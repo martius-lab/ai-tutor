@@ -1,43 +1,68 @@
 """State for the exercises page."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import override
 from zoneinfo import ZoneInfo
 
 import reflex as rx
 from sqlalchemy.orm import selectinload
-from sqlmodel import and_, func, select
+from sqlmodel import Session, and_, func, select
 
 from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
-from aitutor.global_vars import TIME_FORMAT, TIME_ZONE
-from aitutor.models import Exercise, ExerciseResult, Lecture, LectureRole, Tag
+from aitutor.global_vars import TIME_ZONE
+from aitutor.models import (
+    BetaExercise,
+    BetaExerciseResult,
+    Exercise,
+    ExerciseResult,
+    Lecture,
+    LectureRole,
+    Tag,
+)
 from aitutor.search.query import (
     SearchFields,
     any_contains,
     any_of,
+    build_search_condition,
     contains,
 )
 from aitutor.search.state import SearchKey, SearchMixin
-from aitutor.utilities.helper_functions import to_tz_aware
+from aitutor.utilities.helper_functions import deadline_sort_key, to_tz_aware
 from aitutor.utilities.lecture_permissions import (
-    get_user_lecture_role,
     user_may_view_lecture,
+    user_may_view_lecture_hidden_exercises,
 )
 
-ExerciseWithResult = tuple[Exercise, ExerciseResult | None]
+
+@dataclass
+class ExerciseCard:
+    """Common card data for Classic AI and Beta AI exercises."""
+
+    id: int
+    title: str
+    description: str
+    deadline: datetime | None
+    deadline_exceeded: bool
+    is_hidden: bool
+    is_beta: bool
+    is_submitted: bool
+    submit_time_stamp: str
+    tags: list[str]
+    chat_route: str
 
 
 class LectureExercisesState(SearchMixin, SessionState):
     """State for managing exercises belonging to one lecture."""
 
     _lecture_id: int
-    exercises_with_result: list[ExerciseWithResult] = []
-    open_deadline_exercises: list[ExerciseWithResult] = []
-    no_deadline_exercises: list[ExerciseWithResult] = []
-    closed_deadline_exercises: list[ExerciseWithResult] = []
-    time_left_strings: dict[int, str] = {}  # (exercise_id, time_left_string)
+    exercise_cards: list[ExerciseCard] = []
+    open_deadline_exercises: list[ExerciseCard] = []
+    no_deadline_exercises: list[ExerciseCard] = []
+    closed_deadline_exercises: list[ExerciseCard] = []
+    time_left_strings: dict[str, str] = {}
     show_submitted_exercises: bool = True
     show_closed_exercises: bool = True
 
@@ -47,6 +72,20 @@ class LectureExercisesState(SearchMixin, SessionState):
         title = contains(Exercise.title)
         description = contains(Exercise.description)
         tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.TITLE: title,
+            SearchKey.DESCRIPTION: description,
+            SearchKey.TAG: tag,
+            SearchKey.FREE_TEXT: any_of(title, description, tag),
+        }
+
+    @classmethod
+    def _beta_search_fields(cls) -> SearchFields:
+        """The same search fields as `_search_fields`, for level exercises."""
+        title = contains(BetaExercise.title)
+        description = contains(BetaExercise.description)
+        tag = any_contains(BetaExercise.tags, Tag.name)
 
         return {
             SearchKey.TITLE: title,
@@ -81,7 +120,7 @@ class LectureExercisesState(SearchMixin, SessionState):
 
         try:
             self._lecture_id = self._get_route_param_or_error("lecture_id", dtype=int)
-        except Exception:
+        except KeyError, ValueError, TypeError:
             return rx.redirect(routes.NOT_FOUND)
 
         if not self._user_may_view_lecture(self._lecture_id):
@@ -101,7 +140,7 @@ class LectureExercisesState(SearchMixin, SessionState):
     def _clear_exercises(self):
         """Clear loaded exercise lists."""
         self._lecture_id = -1
-        self.exercises_with_result = []
+        self.exercise_cards = []
         self.open_deadline_exercises = []
         self.no_deadline_exercises = []
         self.closed_deadline_exercises = []
@@ -120,23 +159,6 @@ class LectureExercisesState(SearchMixin, SessionState):
                 lecture_id=lecture_id,
             )
 
-    @rx.var
-    def submit_time_stamps(self) -> dict[int, str]:
-        """
-        Dictionary to store submit time stamps for exercises.
-        Key: Exercise ID, Value: Submit Time as string.
-        """
-        return {
-            exercise_with_res[0].id: (
-                exercise_with_res[1].submit_time_stamp.strftime(TIME_FORMAT)
-                if exercise_with_res[1] is not None
-                and exercise_with_res[1].submit_time_stamp is not None
-                else ""
-            )
-            for exercise_with_res in self.exercises_with_result
-            if exercise_with_res[0].id is not None
-        }
-
     @override
     @rx.event
     @state_require_lecture_role(LectureRole.STUDENT)
@@ -147,131 +169,193 @@ class LectureExercisesState(SearchMixin, SessionState):
     @rx.event
     def update_time_left_strings(self):
         """get the datetime time left for every exercise"""
-        for exercise, _ in self.exercises_with_result:
+        time_left_strings = {}
+        for exercise in self.exercise_cards:
             if exercise.deadline:
-                deadline = to_tz_aware(exercise.deadline)
-                time_left = deadline - datetime.now(ZoneInfo(TIME_ZONE))
+                time_left = to_tz_aware(exercise.deadline) - datetime.now(
+                    ZoneInfo(TIME_ZONE)
+                )
                 if time_left.total_seconds() <= 0:
-                    self.time_left_strings[exercise.id] = ""  # type: ignore
+                    time_left_strings[exercise.chat_route] = ""
                 else:
                     days = time_left.days
                     hours, remainder = divmod(time_left.seconds, 3600)
                     minutes, _ = divmod(remainder, 60)
-                    self.time_left_strings[exercise.id] = f"{days}d {hours}h {minutes}m"  # type: ignore
+                    time_left_strings[exercise.chat_route] = (
+                        f"{days}d {hours}h {minutes}m"
+                    )
+        self.time_left_strings = time_left_strings
 
     def load_exercises(self):
         """
         Get exercises from db based on the current search values and the user role.
         """
-        if (
-            self._lecture_id is None
-            or self.authenticated_user is None
-            or self.authenticated_user.id is None
-        ):
+        user = self.authenticated_user
+        if self._lecture_id is None or user is None or user.id is None:
             self._clear_exercises()
             return
 
         with rx.session() as session:
-            stmt = (
-                select(Exercise, ExerciseResult)
-                .options(
-                    selectinload(Exercise.tags),  # type: ignore
-                )
-                .join(
-                    ExerciseResult,
-                    and_(
-                        Exercise.id == ExerciseResult.exercise_id,
-                        ExerciseResult.userinfo_id == self._authenticated_user_info.id,  # type: ignore
+            cards = self._load_classic_exercise_cards(
+                session
+            ) + self._load_beta_exercise_cards(session)
+
+        self.exercise_cards = cards
+        self._fill_exercise_groups()
+        self.update_time_left_strings()
+
+    def _load_classic_exercise_cards(self, session: Session) -> list[ExerciseCard]:
+        """Load Classic AI exercises as common card data."""
+        user = self.authenticated_user
+        if self._lecture_id is None or user is None or user.id is None:
+            return []
+        stmt = (
+            select(Exercise, ExerciseResult)
+            .options(
+                selectinload(Exercise.tags),  # type: ignore
+            )
+            .join(
+                ExerciseResult,
+                and_(
+                    Exercise.id == ExerciseResult.exercise_id,
+                    ExerciseResult.userinfo_id == self._authenticated_user_info.id,  # type: ignore
+                ),
+                isouter=True,
+            )
+            .where(Exercise.lecture_id == self._lecture_id)
+        )
+
+        # Don't load hidden exercises for students
+        show_hidden_exercises = user_may_view_lecture_hidden_exercises(
+            session,
+            user_id=user.id,
+            global_permissions=self.global_permissions,
+            lecture_id=self._lecture_id,
+        )
+        if not show_hidden_exercises:
+            stmt = stmt.where(Exercise.is_hidden == False)  # noqa: E712
+
+        stmt = stmt.where(self._search_condition())
+
+        # Load Classic AI exercises.
+        exercises_with_result = session.exec(
+            stmt.order_by(func.lower(Exercise.title))
+        ).all()
+        return [
+            self._classic_exercise_card(exercise, result)
+            for exercise, result in exercises_with_result
+            if show_hidden_exercises or exercise.is_started
+        ]
+
+    def _classic_exercise_card(
+        self, exercise: Exercise, result: ExerciseResult | None
+    ) -> ExerciseCard:
+        """Convert an Classic AI exercise to common card data."""
+        assert exercise.id is not None
+        return ExerciseCard(
+            id=exercise.id,
+            title=exercise.title,
+            description=exercise.description,
+            deadline=exercise.deadline,
+            deadline_exceeded=exercise.deadline_exceeded,
+            is_hidden=exercise.is_hidden or not exercise.is_started,
+            is_beta=False,
+            is_submitted=bool(result and result.finished_conversation),
+            submit_time_stamp=(
+                result.submit_time_stamp.isoformat()
+                if result is not None and result.submit_time_stamp is not None
+                else ""
+            ),
+            tags=[tag.name for tag in exercise.tags],
+            chat_route=f"{routes.CHAT}/{exercise.id}",
+        )
+
+    def _load_beta_exercise_cards(self, session: Session) -> list[ExerciseCard]:
+        """Load Beta AI exercises as common card data."""
+        user = self.authenticated_user
+        if self._lecture_id is None or user is None or user.id is None:
+            return []
+        stmt = (
+            select(BetaExercise, BetaExerciseResult)
+            .options(selectinload(BetaExercise.tags))  # type: ignore
+            .join(
+                BetaExerciseResult,
+                and_(
+                    BetaExercise.id == BetaExerciseResult.beta_exercise_id,
+                    BetaExerciseResult.userinfo_id == self._authenticated_user_info.id,  # type: ignore
+                ),
+                isouter=True,
+            )
+            .where(BetaExercise.lecture_id == self._lecture_id)
+        )
+
+        show_hidden_exercises = user_may_view_lecture_hidden_exercises(
+            session,
+            user_id=user.id,
+            global_permissions=self.global_permissions,
+            lecture_id=self._lecture_id,
+        )
+        if not show_hidden_exercises:
+            stmt = stmt.where(BetaExercise.is_hidden == False)  # noqa: E712
+
+        stmt = stmt.where(
+            build_search_condition(self.search_terms, self._beta_search_fields())
+        )
+
+        cards = []
+        for exercise, result in session.exec(stmt).all():
+            assert exercise.id is not None, "Persisted Beta AI exercise has no ID."
+            if not show_hidden_exercises and not exercise.is_started:
+                continue
+            cards.append(
+                ExerciseCard(
+                    id=exercise.id,
+                    title=exercise.title,
+                    description=exercise.description,
+                    deadline=(
+                        to_tz_aware(exercise.deadline) if exercise.deadline else None
                     ),
-                    isouter=True,
-                )
-                .where(Exercise.lecture_id == self._lecture_id)
-            )
-
-            # Don't load hidden exercises for students
-            user_role = get_user_lecture_role(
-                session, user_id=self.authenticated_user.id, lecture_id=self._lecture_id
-            )
-            show_hidden = self.is_global_admin or (
-                user_role is not None and user_role >= LectureRole.TUTOR
-            )
-            if not show_hidden:
-                stmt = stmt.where(Exercise.is_hidden == False)  # noqa: E712
-
-            stmt = stmt.where(self._search_condition())
-
-            # fill self.exercises_with_result
-            exercises_with_result = session.exec(
-                stmt.order_by(func.lower(Exercise.title))
-            ).all()
-            self.exercises_with_result = [(x[0], x[1]) for x in exercises_with_result]
-
-            # set not started exercises as hidden
-            for exercise, _ in self.exercises_with_result:
-                if not exercise.is_started:
-                    exercise.is_hidden = True
-
-            # if the user is a student, remove not-started exercises marked as hidden
-            # above
-            if not show_hidden:
-                self.exercises_with_result = [
-                    ex_res
-                    for ex_res in self.exercises_with_result
-                    if not ex_res[0].is_hidden
-                ]
-
-            # fill open, closed and no deadline lists
-            self.open_deadline_exercises = []
-            self.no_deadline_exercises = []
-            self.closed_deadline_exercises = []
-            for ex_wth_res in self.exercises_with_result:
-                exercise = ex_wth_res[0]
-                result = ex_wth_res[1]
-
-                # filter submitted exercises
-                is_submitted = (
-                    result is not None and result.submit_time_stamp is not None
-                )
-                if not self.show_submitted_exercises and is_submitted:
-                    continue
-
-                # filter closed exercises
-                if not self.show_closed_exercises and exercise.deadline_exceeded:
-                    continue
-
-                if exercise.deadline_exceeded:
-                    self.closed_deadline_exercises.append(ex_wth_res)
-                elif exercise.deadline is None:
-                    self.no_deadline_exercises.append(ex_wth_res)
-                else:
-                    self.open_deadline_exercises.append(ex_wth_res)
-
-            # sort open_deadline_exercises by deadline ascending
-            self.open_deadline_exercises.sort(
-                key=lambda ex_wth_res: (
-                    ex_wth_res[0].deadline
-                    if ex_wth_res[0].deadline is not None
-                    else datetime.max.replace(tzinfo=ZoneInfo(TIME_ZONE))
+                    deadline_exceeded=exercise.deadline_exceeded,
+                    is_hidden=exercise.is_hidden or not exercise.is_started,
+                    is_beta=True,
+                    is_submitted=bool(result and result.finished_conversation),
+                    submit_time_stamp=(
+                        result.submit_time_stamp.isoformat()
+                        if result is not None and result.submit_time_stamp is not None
+                        else ""
+                    ),
+                    tags=[tag.name for tag in exercise.tags],
+                    chat_route=f"{routes.BETA_AI_CHAT}/{exercise.lecture_id}/{exercise.id}",
                 )
             )
+        return cards
 
-            # sort closed_deadline_exercises by deadline descending
-            self.closed_deadline_exercises.sort(
-                key=lambda ex_wth_res: (
-                    ex_wth_res[0].deadline
-                    if ex_wth_res[0].deadline is not None
-                    else datetime.min.replace(tzinfo=ZoneInfo(TIME_ZONE))
-                ),
-                reverse=True,
-            )
+    def _fill_exercise_groups(self):
+        """Apply the existing filters and sorting to all exercise cards."""
+        self.open_deadline_exercises = []
+        self.no_deadline_exercises = []
+        self.closed_deadline_exercises = []
 
-            # sort no_deadline_exercises by submitted vs not submitted
-            self.no_deadline_exercises.sort(
-                key=lambda ex_wth_res: (
-                    ex_wth_res[1].submit_time_stamp is not None
-                    if ex_wth_res[1] is not None
-                    else False
-                ),
-            )
+        for exercise in self.exercise_cards:
+            if not self.show_submitted_exercises and exercise.is_submitted:
+                continue
+            if not self.show_closed_exercises and exercise.deadline_exceeded:
+                continue
 
-            self.update_time_left_strings()
+            if exercise.deadline_exceeded:
+                self.closed_deadline_exercises.append(exercise)
+            elif exercise.deadline is None:
+                self.no_deadline_exercises.append(exercise)
+            else:
+                self.open_deadline_exercises.append(exercise)
+
+        self.open_deadline_exercises.sort(
+            key=lambda exercise: deadline_sort_key(exercise.deadline)
+        )
+        self.closed_deadline_exercises.sort(
+            key=lambda exercise: deadline_sort_key(exercise.deadline),
+            reverse=True,
+        )
+        self.no_deadline_exercises.sort(
+            key=lambda exercise: (exercise.is_submitted, exercise.title.lower())
+        )

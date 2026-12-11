@@ -22,9 +22,13 @@ answers.
    words.
 3. **Guided dialogue:** The AI tutor asks questions and gives hints — it never reveals
    the solution directly.
-4. **Check the answer:** A separate agent reviews the whole conversation.
-5. **Submit & review:** On a successful check the student submits the chat.  Tutors read
-   submissions for evaluation.
+4. **Check the answer:** The AI tutor decides when questions are properly answered and
+   unlocks submission.
+5. **Submit & review:** The student submits the chat.  Tutors read submissions for
+   evaluation.
+
+There are two exercise types, *classic* and *level* exercises.  See [Exercise
+types](exercise_types.md) for the differences.
 
 
 
@@ -39,6 +43,8 @@ answers.
 
 
 ## Example Conversations
+
+These screenshots show a classic exercise.
 
 ![Screenshot of an exercise](images/screenshot_chat.png){width=40%}
 ![Screenshot of an exercise where the user attempts to trick the AI](images/screenshot_chat_check_failed.png){width=40%}

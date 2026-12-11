@@ -69,7 +69,7 @@ class SpecificLectureNavbarState(SessionState):
 
         try:
             return self._get_route_param_or_error("lecture_id", dtype=int)
-        except Exception:
+        except KeyError, ValueError, TypeError:
             return None
 
 

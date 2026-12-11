@@ -10,6 +10,7 @@ from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
 from aitutor.models import (
+    BetaExercise,
     Exercise,
     Lecture,
     LectureRole,
@@ -32,6 +33,7 @@ class LectureReportTableRow:
     report_view_route: str
     username: str
     exercise_title: str | None
+    exercise_type: str
     report_preview: str
     looked_at: bool
 
@@ -46,7 +48,7 @@ class LectureReportsState(SearchMixin, SessionState):
     @classmethod
     def _search_fields(cls) -> SearchFields:
         username = contains(LocalUser.username)
-        exercise_title = contains(Exercise.title)
+        exercise_title = any_of(contains(Exercise.title), contains(BetaExercise.title))
         report_text = contains(Report.report_text)
 
         return {
@@ -97,11 +99,14 @@ class LectureReportsState(SearchMixin, SessionState):
             # Exercise is an outer join: reports on deleted exercises are kept and
             # get exercise_title=None (shown as "Deleted" in the table).
             stmt = (
-                select(Report, LocalUser.username, Exercise.title)
+                select(Report, LocalUser.username, Exercise.title, BetaExercise.title)
                 .select_from(Report)
                 .join(UserInfo)
                 .join(LocalUser)
                 .outerjoin(Exercise)
+                .outerjoin(
+                    BetaExercise, col(Report.beta_exercise_id) == BetaExercise.id
+                )
                 .where(Report.lecture_id == self.current_lecture_id)
                 .where(self._search_condition())
                 .order_by(col(Report.id).desc())
@@ -115,7 +120,10 @@ class LectureReportsState(SearchMixin, SessionState):
                         f"{self.current_lecture_id}/{report.id}"
                     ),
                     username=username,
-                    exercise_title=exercise_title,
+                    exercise_title=(
+                        beta_title if report.exercise_type == "beta" else exercise_title
+                    ),
+                    exercise_type=report.exercise_type,
                     report_preview=(
                         report.report_text[:REPORT_PREVIEW_LENGTH] + "..."
                         if len(report.report_text) > REPORT_PREVIEW_LENGTH
@@ -123,7 +131,7 @@ class LectureReportsState(SearchMixin, SessionState):
                     ),
                     looked_at=report.looked_at,
                 )
-                for report, username, exercise_title in session.exec(stmt)
+                for report, username, exercise_title, beta_title in session.exec(stmt)
             ]
 
     @rx.event

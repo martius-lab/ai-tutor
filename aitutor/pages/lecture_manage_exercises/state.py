@@ -21,6 +21,8 @@ from aitutor.auth.state import SessionState
 from aitutor.config import get_exercises_json_schema
 from aitutor.language_state import BackendTranslations as BT
 from aitutor.models import (
+    BetaExercise,
+    BetaExerciseTagLink,
     Exercise,
     ExerciseTagLink,
     Lecture,
@@ -32,6 +34,7 @@ from aitutor.search.query import (
     SearchFields,
     any_contains,
     any_of,
+    build_search_condition,
     contains,
 )
 from aitutor.search.state import SearchKey, SearchMixin
@@ -247,6 +250,7 @@ class LectureManageExercisesState(SearchMixin, SessionState):
     current_default_prompt_id: int | None = None
 
     exercises: list[Exercise] = []
+    beta_exercises: list[BetaExercise] = []
     tag_list: list[Tag] = []
     tag_names: list[str] = []
 
@@ -279,7 +283,8 @@ class LectureManageExercisesState(SearchMixin, SessionState):
 
     # These dictionarys are needed because reflex does not accept propertys like
     # exercise.is_started or exercise.editing_period in the components.
-    # So this is a workaround.
+    # So this is a workaround.  Level AI exercises expose these values as computed
+    # fields instead.
     #: dictionary to store editing periods for exercises. Key is exercise id.
     editing_periods: dict[int, str] = {}
     #: dictionary to store which exercises are started. Key is exercise id.
@@ -293,6 +298,22 @@ class LectureManageExercisesState(SearchMixin, SessionState):
         exercise_title = contains(Exercise.title)
         exercise_description = contains(Exercise.description)
         exercise_tag = any_contains(Exercise.tags, Tag.name)
+
+        return {
+            SearchKey.EXERCISE: exercise_title,
+            SearchKey.TAG: exercise_tag,
+            SearchKey.DESCRIPTION: exercise_description,
+            SearchKey.FREE_TEXT: any_of(
+                exercise_title, exercise_description, exercise_tag
+            ),
+        }
+
+    @classmethod
+    def _beta_search_fields(cls) -> SearchFields:
+        """The same search fields as `_search_fields`, for level exercises."""
+        exercise_title = contains(BetaExercise.title)
+        exercise_description = contains(BetaExercise.description)
+        exercise_tag = any_contains(BetaExercise.tags, Tag.name)
 
         return {
             SearchKey.EXERCISE: exercise_title,
@@ -792,6 +813,7 @@ class LectureManageExercisesState(SearchMixin, SessionState):
         """Get exercises from db."""
         if self.current_lecture_id is None:
             self.exercises = []
+            self.beta_exercises = []
             self.editing_periods = {}
             self.exercise_is_started = {}
             self.exercise_is_selected = {}
@@ -813,6 +835,20 @@ class LectureManageExercisesState(SearchMixin, SessionState):
             # get exercises from db and order by id descending
             self.exercises = list(
                 session.exec(query_exercises.order_by(Exercise.id.desc())).all()  # type: ignore
+            )
+
+            query_beta_exercises = (
+                select(BetaExercise)
+                .options(selectinload(BetaExercise.tags))  # type: ignore
+                .where(BetaExercise.lecture_id == self.current_lecture_id)
+            )
+            query_beta_exercises = query_beta_exercises.where(
+                build_search_condition(self.search_terms, self._beta_search_fields())
+            )
+            self.beta_exercises = list(
+                session.exec(
+                    query_beta_exercises.order_by(BetaExercise.id.desc())  # type: ignore
+                ).all()
             )
 
         # fill dictionarys with correct values for the currently loaded exercises
@@ -874,6 +910,24 @@ class LectureManageExercisesState(SearchMixin, SessionState):
                     break
 
     @rx.event
+    @state_require_lecture_role(LectureRole.OWNER)
+    def toggle_beta_visibility(self, exercise_id: int):
+        """Toggle the visibility of a Beta AI exercise."""
+        with rx.session() as session:
+            exercise = session.get(BetaExercise, exercise_id)
+            if exercise is None or exercise.lecture_id != self.current_lecture_id:
+                return rx.toast.error(
+                    BT.exercise_does_not_exist_anymore(self.language),
+                    duration=7000,
+                    position="bottom-center",
+                    invert=True,
+                )
+            exercise.is_hidden = not exercise.is_hidden
+            session.add(exercise)
+            session.commit()
+        self.load_exercises()
+
+    @rx.event
     def reset_exercise_form(self):
         """Reset the exercise form."""
         self.edited_exercise_id = None
@@ -904,6 +958,31 @@ class LectureManageExercisesState(SearchMixin, SessionState):
             session.commit()
         self.load_exercises()
 
+        return rx.toast.success(
+            BT.exercise_deleted(self.language),
+            duration=2500,
+            position="bottom-center",
+            invert=True,
+        )
+
+    @rx.event
+    @state_require_lecture_role(LectureRole.OWNER)
+    def delete_beta_exercise(self, exercise_id: int | None):
+        """Delete a Beta AI exercise from the current lecture."""
+        if exercise_id is None:
+            return
+        with rx.session() as session:
+            exercise = session.get(BetaExercise, exercise_id)
+            if exercise is None or exercise.lecture_id != self.current_lecture_id:
+                return rx.toast.error(
+                    BT.exercise_does_not_exist_anymore(self.language),
+                    duration=7000,
+                    position="bottom-center",
+                    invert=True,
+                )
+            session.delete(exercise)
+            session.commit()
+        self.load_exercises()
         return rx.toast.success(
             BT.exercise_deleted(self.language),
             duration=2500,
@@ -1042,6 +1121,7 @@ class LectureManageTagsState(LectureManageExercisesState):
         Format: {tag_id: number_of_exercises_with_tag}
         """
         self.exercises  # update when exercises change # noqa: B018
+        self.beta_exercises  # update when Beta AI exercises change # noqa: B018
         with rx.session() as session:
             stmt = (
                 select(ExerciseTagLink.tag_id, func.count())
@@ -1056,6 +1136,17 @@ class LectureManageTagsState(LectureManageExercisesState):
             counts = {tag.id: 0 for tag in self.tag_list}
             for tag_id, c in list(session.exec(stmt).all()):
                 counts[tag_id] = c
+
+            beta_stmt = (
+                select(BetaExerciseTagLink.tag_id, func.count())
+                .where(
+                    BetaExerciseTagLink.beta_exercise_id == BetaExercise.id,
+                    BetaExercise.lecture_id == self.current_lecture_id,
+                )
+                .group_by(BetaExerciseTagLink.tag_id)  # type: ignore
+            )
+            for tag_id, c in list(session.exec(beta_stmt).all()):
+                counts[tag_id] = counts.get(tag_id, 0) + c
 
             return counts  # type: ignore
 
