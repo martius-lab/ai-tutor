@@ -1,6 +1,7 @@
 """Regression tests for the terminal Level AI simulator."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import cast
@@ -158,7 +159,6 @@ def test_turn_limit_does_not_skip_incomplete_concept(monkeypatch):
     session = SimpleNamespace(
         get=lambda *_: BetaExercise(lecture_id=1, id=1, title="Example")
     )
-    monkeypatch.setattr(sim.rx, "session", lambda: nullcontext(session))
     bundles = [bundle(10), bundle(11)]
     monkeypatch.setattr(sim, "load_concept_bundles", lambda *_: bundles)
     monkeypatch.setattr(
@@ -176,7 +176,8 @@ def test_turn_limit_does_not_skip_incomplete_concept(monkeypatch):
     outputs = []
     monkeypatch.setattr(sim, "write_outputs", lambda **kwargs: outputs.append(kwargs))
     args = sim.parse_args(["--exercise-id", "1", "--max-turns-per-concept", "1"])
-    asyncio.run(sim.run_simulation(args))
+    open_session = cast(Callable[[], Session], lambda: nullcontext(session))
+    asyncio.run(sim.run_simulation(args, open_session))
     assert turn.await_count == 1
     assert outputs[-1]["stop_reason"] == "max_turns_per_concept"
     assert not outputs[-1]["completed_all"]
