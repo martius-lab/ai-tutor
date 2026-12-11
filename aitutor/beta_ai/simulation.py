@@ -15,16 +15,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-import reflex as rx
 from openai import AsyncOpenAI, OpenAIError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
@@ -67,6 +66,7 @@ from aitutor.models import (
     BetaStudentConceptState,
     ConceptState,
 )
+from aitutor.utilities.scripts import connect_database
 
 PERSONA_INSTRUCTIONS = {
     "persistent_hint": (
@@ -911,9 +911,11 @@ def render_markdown(
     return "\n".join(lines)
 
 
-async def run_simulation(args: argparse.Namespace) -> None:
+async def run_simulation(
+    args: argparse.Namespace, open_session: Callable[[], Session]
+) -> None:
     """Run one persona simulation and write incremental outputs."""
-    with rx.session() as session:
+    with open_session() as session:
         exercise = (
             session.get(BetaExercise, args.exercise_id)
             if args.exercise_id is not None
@@ -1072,7 +1074,9 @@ def write_outputs(
     )
 
 
-async def run_batch(args: argparse.Namespace) -> None:
+async def run_batch(
+    args: argparse.Namespace, open_session: Callable[[], Session]
+) -> None:
     """Run selected personas sequentially to avoid API/tool overload."""
     for persona in args.personas.split(","):
         persona = persona.strip()
@@ -1081,7 +1085,7 @@ async def run_batch(args: argparse.Namespace) -> None:
         print(f"\n=== Running persona: {persona} ===", flush=True)
         persona_args = argparse.Namespace(**vars(args))
         persona_args.persona = persona
-        await run_simulation(persona_args)
+        await run_simulation(persona_args, open_session)
 
 
 def positive_int(value: str) -> int:
@@ -1138,10 +1142,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main() -> int:
     """Run the CLI with actionable errors and no database mutations."""
     args = parse_args()
-    if args.db_url:
-        os.environ["REFLEX_DB_URL"] = args.db_url
     try:
-        with rx.session() as session:
+        open_session = connect_database(db_url_override=args.db_url, read_only=True)
+        with open_session() as session:
             url = session.get_bind().engine.url
             print(f"Database: {url.render_as_string(hide_password=True)}")
             if args.list_exercises:
@@ -1154,7 +1157,11 @@ def main() -> int:
                 if not rows:
                     print("No Level AI exercises found.")
                 return 0
-        asyncio.run(run_batch(args) if args.personas else run_simulation(args))
+        asyncio.run(
+            run_batch(args, open_session)
+            if args.personas
+            else run_simulation(args, open_session)
+        )
         return 0
     except KeyboardInterrupt:
         print("Simulation interrupted; completed turns remain in the reports.")
