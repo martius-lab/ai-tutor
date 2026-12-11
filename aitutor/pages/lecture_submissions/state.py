@@ -5,7 +5,6 @@ from typing import override
 
 import reflex as rx
 import sqlalchemy
-from reflex_local_auth.user import LocalUser
 from sqlalchemy.orm import selectinload
 from sqlmodel import func, or_, select
 
@@ -21,6 +20,7 @@ from aitutor.models import (
     Tag,
     UserInfo,
 )
+from aitutor.reflex_local_auth.user import LocalUser
 from aitutor.search.query import (
     SearchFields,
     any_contains,

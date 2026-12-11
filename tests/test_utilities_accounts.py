@@ -1,5 +1,4 @@
 import pytest
-from reflex_local_auth.user import LocalUser
 from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -8,6 +7,7 @@ from aitutor.models import (
     LectureRole,
     LinkUserLecture,
 )
+from aitutor.reflex_local_auth.user import LocalUser
 from aitutor.utilities.accounts import (
     is_sole_owner_of_a_lecture,
 )
