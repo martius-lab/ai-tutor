@@ -471,25 +471,37 @@ def add_exercise_button() -> rx.Component:
         rx.dialog.content(
             rx.dialog.title(LanguageState.add_exercise),
             rx.vstack(
-                rx.dialog.close(
-                    rx.button(
-                        LanguageState.classic_ai,
-                        on_click=ManageExercisesState.open_add_dialog,
-                        width="100%",
-                        _hover={"cursor": "pointer"},
-                    )
-                ),
-                rx.dialog.close(
-                    rx.button(
-                        LanguageState.beta_ai,
-                        on_click=BetaAIExercisesState.open_builder_dialog(
-                            ManageExercisesState.current_lecture_id
+                rx.vstack(
+                    rx.dialog.close(
+                        rx.button(
+                            LanguageState.classic_ai,
+                            on_click=ManageExercisesState.open_add_dialog,
+                            width="100%",
+                            _hover={"cursor": "pointer"},
                         ),
                         width="100%",
-                        _hover={"cursor": "pointer"},
-                    )
+                    ),
+                    rx.text(LanguageState.classic_ai_type_description, size="2"),
+                    spacing="1",
+                    width="100%",
                 ),
-                spacing="3",
+                rx.vstack(
+                    rx.dialog.close(
+                        rx.button(
+                            LanguageState.beta_ai,
+                            on_click=BetaAIExercisesState.open_builder_dialog(
+                                ManageExercisesState.current_lecture_id
+                            ),
+                            width="100%",
+                            _hover={"cursor": "pointer"},
+                        ),
+                        width="100%",
+                    ),
+                    rx.text(LanguageState.beta_ai_type_description, size="2"),
+                    spacing="1",
+                    width="100%",
+                ),
+                spacing="4",
                 width="100%",
             ),
             width="24em",

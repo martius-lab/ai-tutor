@@ -1742,6 +1742,20 @@ Please test the chat for functionality after changing the model.
         return self.translate(de="Level AI", en="Level AI")
 
     @rx.var
+    def classic_ai_type_description(self) -> str:
+        return self.translate(
+            de="Sie stellen eine Aufgabe, Studierende lösen sie im Chat mit Rückmeldung der KI.",
+            en="You set a task, and students solve it in a chat with feedback from the AI.",
+        )
+
+    @rx.var
+    def beta_ai_type_description(self) -> str:
+        return self.translate(
+            de="Die KI fragt Ihr Vorlesungsmaterial ab und prüft schrittweise das Verständnis.",
+            en="The AI asks about your lecture material and checks understanding step by step.",
+        )
+
+    @rx.var
     def beta_ai_diagnosis_lab(self) -> str:
         return self.translate(
             de="Diagnoselabor von Level AI", en="Level AI Diagnosis Lab"
@@ -1775,8 +1789,8 @@ Please test the chat for functionality after changing the model.
     @rx.var
     def beta_ai_analysis_explanation(self) -> str:
         return self.translate(
-            de="Diese Einstellung gilt für die gesamte Übung in Level AI, auch für nicht eingereichte Übungen. Wenn du den Haken entfernst, werden deine Übungsdaten nicht für zusätzliche Tests und Analysen verwendet. Chat und Abgabe funktionieren weiterhin. Du kannst die Einstellung jederzeit hier ändern. Vielen Dank für deine Unterstützung!",
-            en="This setting applies to the entire Level AI exercise, including unsubmitted exercises. If you uncheck the box, your exercise data will not be used for additional testing and analysis. Chat and submission still work. You can change this setting here at any time. Thank you for your help!",
+            de="Diese Einstellung gilt für die gesamte Übung in Level AI, auch für nicht eingereichte Übungen. Wenn du die Einstellung ausschaltest, werden deine Übungsdaten nicht für zusätzliche Tests und Analysen verwendet. Chat und Abgabe funktionieren weiterhin. Du kannst die Einstellung jederzeit hier ändern. Vielen Dank für deine Unterstützung!",
+            en="This setting applies to the entire Level AI exercise, including unsubmitted exercises. If you turn this setting off, your exercise data will not be used for additional testing and analysis. Chat and submission still work. You can change this setting here at any time. Thank you for your help!",
         )
 
     @rx.var

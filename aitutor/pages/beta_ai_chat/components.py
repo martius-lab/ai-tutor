@@ -56,10 +56,18 @@ def messages_panel() -> rx.Component:
 def analysis_preference() -> rx.Component:
     """Keep the per-exercise analysis option reachable below the chat controls."""
     return rx.flex(
-        rx.checkbox(
-            LS.beta_ai_analysis_label,
-            checked=BetaAIChatState.analysis_allowed,
-            on_change=BetaAIChatState.set_analysis_allowed,
+        rx.text(
+            rx.flex(
+                rx.switch(
+                    checked=BetaAIChatState.analysis_allowed,
+                    on_change=BetaAIChatState.set_analysis_allowed,
+                    size="1",
+                ),
+                LS.beta_ai_analysis_label,
+                align="center",
+                spacing="2",
+            ),
+            as_="label",
             size="2",
         ),
         rx.dialog.root(
