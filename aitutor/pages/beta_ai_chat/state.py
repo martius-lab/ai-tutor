@@ -187,10 +187,6 @@ class BetaAIChatState(SessionState):
     messages: list[dict[str, str]] = []
     student_message: str = ""
     running_diagnosis: bool = False
-    last_diagnosis_pattern: str = ""
-    last_policy_action: str = ""
-    last_policy_rule_id: str = ""
-    last_trace_json: str = ""
     _last_trace_log_id: int | None = None
     _trace_history_count: int = 0
     _concept_state: str = ConceptState.UNSEEN
@@ -444,7 +440,6 @@ class BetaAIChatState(SessionState):
         self._core_points = core_points
         self._misconceptions = misconceptions
         self.messages = conversation_text
-        self.last_trace_json = trace_log_json(latest_trace) if latest_trace else ""
         self._last_trace_log_id = trace_log_id
         self._trace_history_count = trace_history_count
         self._concept_state = concept_state
@@ -549,97 +544,6 @@ class BetaAIChatState(SessionState):
             and self._current_concept_index < self._concept_count - 1
             and not self.running_diagnosis
         )
-
-    @rx.var
-    def concept_summary(self) -> str:
-        """Return the current first-concept summary for display."""
-        if self._selected_concept_id is None:
-            return BT.beta_ai_no_concepts_found(self.language)
-        return BT.beta_ai_concept_summary(
-            self.language,
-            progress=self.concept_progress_label,
-            label=self._selected_concept_label,
-            core_points=len(self._core_points),
-            misconceptions=len(self._misconceptions),
-            completed=self._all_concepts_completed,
-        )
-
-    @rx.var
-    def has_last_trace(self) -> bool:
-        """Whether a diagnosis trace preview exists for the latest student turn."""
-        return bool(self.last_trace_json)
-
-    @rx.var
-    def trace_history_count_label(self) -> str:
-        """Return trace history count for display."""
-        return BT.beta_ai_trace_entries(self.language, self._trace_history_count)
-
-    @rx.var
-    def last_trace_log_id_label(self) -> str:
-        """Return latest trace log id for display."""
-        if self._last_trace_log_id is None:
-            return ""
-        return BT.beta_ai_trace_log_id(self.language, self._last_trace_log_id)
-
-    @rx.var
-    def concept_state_summary(self) -> str:
-        """Return the current student concept state summary for display."""
-        return BT.beta_ai_concept_state_summary(
-            self.language,
-            state=self._concept_state,
-            attempts=self._concept_attempts_total,
-            successful=self._concept_successful_attempts,
-            misconceptions=self._concept_misconception_hits,
-        )
-
-    @rx.var
-    def cumulative_evidence_summary(self) -> str:
-        """Return cumulative core-point evidence summary for display."""
-        core_points_by_id = {
-            core_point.id: core_point.text
-            for core_point in self._core_points
-            if core_point.id
-        }
-        covered_lines = [
-            f"✓ {core_points_by_id[core_point_id]}"
-            for core_point_id in self._cumulative_covered_core_point_ids
-            if core_point_id in core_points_by_id
-        ]
-        missing_lines = [
-            f"• {core_points_by_id[core_point_id]}"
-            for core_point_id in self._cumulative_missing_core_point_ids
-            if core_point_id in core_points_by_id
-        ]
-
-        covered_summary = (
-            "\n".join(covered_lines)
-            if covered_lines
-            else BT.beta_ai_none_yet(self.language)
-        )
-        missing_summary = (
-            "\n".join(missing_lines)
-            if missing_lines
-            else BT.beta_ai_none(self.language)
-        )
-        return BT.beta_ai_evidence_summary(
-            self.language, covered_summary, missing_summary
-        )
-
-    @rx.var
-    def level_status_summary(self) -> str:
-        """Return reduced Bloom progression status for display."""
-        status = normalized_level_status(self._level_status)
-        return BT.beta_ai_level_summary(
-            self.language,
-            status["basic_understanding"],
-            status["explain_reasoning"],
-            status["apply_or_compare"],
-        )
-
-    @rx.var
-    def has_trace_log_id(self) -> bool:
-        """Whether a persisted trace log id is available."""
-        return self._last_trace_log_id is not None
 
     @rx.var
     def beta_finished_view_url(self) -> str:
@@ -758,10 +662,6 @@ class BetaAIChatState(SessionState):
         self.messages = []
         self.student_message = ""
         self.running_diagnosis = False
-        self.last_diagnosis_pattern = ""
-        self.last_policy_action = ""
-        self.last_policy_rule_id = ""
-        self.last_trace_json = ""
         self._last_trace_log_id = None
         self._trace_history_count = 0
         self._concept_state = ConceptState.UNSEEN
@@ -1542,9 +1442,7 @@ class BetaAIChatState(SessionState):
 
             async with self:
                 self._append_tutor_turn_message(tutor_turn)
-                self._record_finished_turn(
-                    trace_entry, cumulative_diagnosis, policy_preview, turn.concept_id
-                )
+                self._record_finished_turn(trace_entry, turn.concept_id)
         except Exception as exc:
             yield await self._fail_turn("tutor_response", exc)
 
@@ -1658,12 +1556,7 @@ class BetaAIChatState(SessionState):
                 trace_entry["completed_concept_state"] = completed_concept_state
                 trace_entry["next_concept_level_status"] = self._level_status
 
-                self._record_finished_turn(
-                    trace_entry,
-                    cumulative_diagnosis,
-                    completion_policy_preview,
-                    turn.concept_id,
-                )
+                self._record_finished_turn(trace_entry, turn.concept_id)
         except Exception as exc:
             yield await self._fail_turn("completion", exc)
 
@@ -1830,27 +1723,10 @@ class BetaAIChatState(SessionState):
                 question_level=question_level,
             )
 
-    def _record_finished_turn(
-        self,
-        trace_entry: dict,
-        cumulative_diagnosis: DiagnosisResponse,
-        policy_preview: PolicyPreview,
-        concept_id: int,
-    ) -> None:
-        """Show the turn's diagnosis details and save conversation and trace.
+    def _record_finished_turn(self, trace_entry: dict, concept_id: int) -> None:
+        """Save the turn's conversation and trace.
 
         Must be called while holding the state lock.
         """
-        self.last_diagnosis_pattern = cumulative_diagnosis.diagnosis_pattern
-        self.last_policy_action = policy_preview.action
-        self.last_policy_rule_id = policy_preview.rule_id
-        self.last_trace_json = trace_log_json(trace_entry)
         self._save_conversation_and_trace(trace_entry, beta_concept_id=concept_id)
         self.running_diagnosis = False
-
-
-def trace_log_json(trace: dict) -> str:
-    """Return a deterministic JSON string for a persisted latest trace dict."""
-    import json
-
-    return json.dumps(trace, indent=2, ensure_ascii=False)

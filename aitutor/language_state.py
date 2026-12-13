@@ -1792,45 +1792,12 @@ Please test the chat for functionality after changing the model.
         )
 
     @rx.var
-    def beta_ai_previous_concept(self) -> str:
-        return self.translate(de="Vorheriges Konzept", en="Previous concept")
-
-    @rx.var
-    def beta_ai_next_concept(self) -> str:
-        return self.translate(de="Nächstes Konzept", en="Next concept")
-
-    @rx.var
-    def beta_ai_source_file(self) -> str:
-        return self.translate(de="Quelldatei: ", en="Source file: ")
-
-    @rx.var
-    def beta_ai_chat_diagnosis_info(self) -> str:
-        return self.translate(
-            de="Jede Nachricht wird einzeln ausgewertet. Für die weiteren Lernschritte werden anschließend alle bisher gesammelten Hinweise zum Konzept berücksichtigt.",
-            en="This chat diagnoses each message as a latest turn, then uses cumulative concept evidence for policy decisions.",
-        )
-
-    @rx.var
     def beta_ai_no_messages(self) -> str:
         return self.translate(de="Noch keine Nachrichten.", en="No messages yet.")
 
     @rx.var
     def beta_ai_last_submit(self) -> str:
         return self.translate(de="Letzte Abgabe: ", en="Last submit: ")
-
-    @rx.var
-    def beta_ai_latest_diagnosis(self) -> str:
-        return self.translate(
-            de="Letzte Diagnose und Vorschau der Lernstrategie",
-            en="Latest Diagnosis / Policy Preview",
-        )
-
-    @rx.var
-    def beta_ai_no_diagnosis_chat(self) -> str:
-        return self.translate(
-            de="In diesem Chat wurde noch keine Diagnose durchgeführt.",
-            en="No diagnosis has been run in this chat yet.",
-        )
 
     @rx.var
     def beta_ai_started_exercise_content_locked(self) -> str:
@@ -2722,96 +2689,6 @@ class BackendTranslations:
     def beta_ai_concept_progress(language: Language, current: int, total: int) -> str:
         return translate(
             language, de=f"Konzept {current}/{total}", en=f"Concept {current}/{total}"
-        )
-
-    @staticmethod
-    def beta_ai_concept_summary(
-        language: Language,
-        *,
-        progress: str,
-        label: str,
-        core_points: int,
-        misconceptions: int,
-        completed: bool,
-    ) -> str:
-        suffix = (
-            translate(
-                language,
-                de=" | alle Konzepte abgeschlossen",
-                en=" | all concepts completed",
-            )
-            if completed
-            else ""
-        )
-        return translate(
-            language,
-            de=f"{progress}: {label} ({core_points} Kernpunkte, {misconceptions} Fehlvorstellungen){suffix}",
-            en=f"{progress}: {label} ({core_points} core points, {misconceptions} misconceptions){suffix}",
-        )
-
-    @staticmethod
-    def beta_ai_no_concepts_found(language: Language) -> str:
-        return translate(
-            language,
-            de="Für diese Übung wurde kein Konzeptverzeichnis gefunden.",
-            en="No concept registry found for this exercise.",
-        )
-
-    @staticmethod
-    def beta_ai_trace_entries(language: Language, count: int) -> str:
-        return translate(
-            language,
-            de=f"Einträge im Ablaufprotokoll: {count}",
-            en=f"Trace entries: {count}",
-        )
-
-    @staticmethod
-    def beta_ai_trace_log_id(language: Language, trace_id: int) -> str:
-        return translate(
-            language,
-            de=f"ID des Ablaufprotokolls: {trace_id}",
-            en=f"Trace log id: {trace_id}",
-        )
-
-    @staticmethod
-    def beta_ai_concept_state_summary(
-        language: Language,
-        *,
-        state: str,
-        attempts: int,
-        successful: int,
-        misconceptions: int,
-    ) -> str:
-        return translate(
-            language,
-            de=f"Konzeptstatus: {state} | Versuche: {attempts} | Erfolgreich: {successful} | Fehlvorstellungen: {misconceptions}",
-            en=f"Concept state: {state} | Attempts: {attempts} | Successful: {successful} | Misconceptions: {misconceptions}",
-        )
-
-    @staticmethod
-    def beta_ai_evidence_summary(language: Language, covered: str, missing: str) -> str:
-        return translate(
-            language,
-            de=f"Bisher abgedeckt:\n{covered}\n\nNoch offen:\n{missing}",
-            en=f"Covered so far:\n{covered}\n\nStill missing:\n{missing}",
-        )
-
-    @staticmethod
-    def beta_ai_none_yet(language: Language) -> str:
-        return translate(language, de="Noch keine.", en="None yet.")
-
-    @staticmethod
-    def beta_ai_none(language: Language) -> str:
-        return translate(language, de="Keine.", en="None.")
-
-    @staticmethod
-    def beta_ai_level_summary(
-        language: Language, basic: str, explain: str, apply: str
-    ) -> str:
-        return translate(
-            language,
-            de=f"Stufen | Grundlagen: {basic} | Erklären: {explain} | Anwenden/Vergleichen: {apply}",
-            en=f"Levels | Basic: {basic} | Explain: {explain} | Apply/Compare: {apply}",
         )
 
     @staticmethod

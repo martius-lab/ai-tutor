@@ -328,7 +328,6 @@ def test_turn_saves_tokens_reply_and_trace(monkeypatch):
     assert state._save_conversation_and_trace.call_args.kwargs == {
         "beta_concept_id": 10
     }
-    assert state.last_policy_action == POLICY.action
     assert state.messages == [{"role": "student", "content": "My answer"}]
     assert state.student_message == ""
     assert state.running_diagnosis is False
@@ -423,10 +422,6 @@ def test_only_displayed_chat_vars_are_sent_to_the_browser():
         "exercise_description",
         "exercise_title",
         "is_overdue",
-        "last_diagnosis_pattern",
-        "last_policy_action",
-        "last_policy_rule_id",
-        "last_trace_json",
         "messages",
         "report_text",
         "running_diagnosis",
