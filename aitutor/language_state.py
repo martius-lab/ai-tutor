@@ -1744,15 +1744,15 @@ Please test the chat for functionality after changing the model.
     @rx.var
     def classic_ai_type_description(self) -> str:
         return self.translate(
-            de="Sie stellen eine Aufgabe, Studierende lösen sie im Chat mit Rückmeldung der KI.",
-            en="You set a task, and students solve it in a chat with feedback from the AI.",
+            de="Sie stellen eine eigene Aufgabe, Studierende lösen sie im Chat, und die KI prüft das Ergebnis.",
+            en="You set your own task, students solve it in a chat, and the AI checks the result.",
         )
 
     @rx.var
     def beta_ai_type_description(self) -> str:
         return self.translate(
-            de="Die KI fragt Ihr Vorlesungsmaterial ab und prüft schrittweise das Verständnis.",
-            en="The AI asks about your lecture material and checks understanding step by step.",
+            de="Die KI fragt Themen aus Ihrem Vorlesungsmaterial Schritt für Schritt ab, vom Verstehen bis zum Anwenden.",
+            en="The AI asks about topics from your lecture material step by step, from understanding to applying.",
         )
 
     @rx.var
