@@ -1,7 +1,6 @@
 """The Components for the manage exercises page."""
 
 from collections.abc import Sequence
-from datetime import datetime
 
 import reflex as rx
 from reflex_components_radix.themes.base import LiteralAccentColor
@@ -10,11 +9,7 @@ from aitutor.components import tag_components
 from aitutor.components.dialogs import destructive_confirm
 from aitutor.components.forms import form_label
 from aitutor.components.level_ai_badge import level_ai_badge
-from aitutor.global_vars import (
-    MOMENT_DATE_FORMAT,
-    MOMENT_DEADLINE_FORMAT,
-    TIME_ZONE,
-)
+from aitutor.global_vars import TIME_ZONE
 from aitutor.language_state import LanguageState
 from aitutor.models import BetaExercise, Exercise
 from aitutor.pages.lecture_manage_exercises.level_ai_builder_components import (
@@ -324,18 +319,8 @@ def show_beta_exercise(exercise: BetaExercise):
         ),
         rx.table.cell(
             rx.cond(
-                exercise.editing_start,
-                rx.text(
-                    rx.moment(
-                        date=exercise.editing_start.to(datetime),  # type: ignore[union-attr]
-                        format=MOMENT_DATE_FORMAT,
-                    ),
-                    " - ",
-                    rx.moment(
-                        date=exercise.deadline.to(datetime),  # type: ignore[union-attr]
-                        format=MOMENT_DEADLINE_FORMAT,
-                    ),
-                ),
+                exercise.editing_period,
+                exercise.editing_period,
                 LanguageState.no_deadline,
             )
         ),

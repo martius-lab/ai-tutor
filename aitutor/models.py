@@ -363,6 +363,19 @@ class BetaExercise(SQLModel, table=True):
 
     @pydantic.computed_field
     @property
+    def editing_period(self) -> str:
+        """Editing period in the same format as ``Exercise.editing_period``."""
+        if self.deadline and self.days_to_complete:
+            deadline = to_tz_aware(self.deadline)
+            start = deadline - timedelta(days=self.days_to_complete)
+            return (
+                f"{start.strftime('%d.%m.%Y')} - "
+                f"{deadline.strftime('%d.%m.%Y, %H:%M %Z')}"
+            )
+        return ""
+
+    @pydantic.computed_field
+    @property
     def is_started(self) -> bool:
         """
         Flag whether the beta exercise is already visible according to its editing

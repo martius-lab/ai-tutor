@@ -336,7 +336,7 @@ class LanguageState(SessionState):
     @rx.var
     def no_deadline(self) -> str:
         """No deadline string"""
-        return self.translate(de="Keine Frist", en="No Deadline")
+        return self.translate(de="Keine Frist", en="No deadline")
 
     @rx.var
     def closed_deadline(self) -> str:

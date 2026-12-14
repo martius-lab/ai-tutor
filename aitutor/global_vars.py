@@ -6,7 +6,6 @@ import reflex as rx
 
 TIME_FORMAT = "%d.%m.%Y %H:%M:%S MEZ"
 MOMENT_DEADLINE_FORMAT = "DD.MM.YYYY HH:mm z"
-MOMENT_DATE_FORMAT = "DD.MM.YYYY"
 MOMENT_DATETIME_FORMAT = "YYYY-MM-DD HH:mm"
 TIME_ZONE = "Europe/Berlin"
 
