@@ -3,6 +3,7 @@
 import reflex as rx
 from reflex_local_auth import LocalUser
 
+import aitutor.global_vars as gv
 from aitutor.auth.state import SessionState
 from aitutor.language_state import BackendTranslations as BT
 
@@ -35,6 +36,11 @@ class UserSettingsState(SessionState):
             self.change_password_message = (
                 BT.change_password_message_confirmed_does_not_match(self.language)
             )
+            return
+
+        if len(form_data["new_password"].encode("utf-8")) > gv.PASSWORD_MAX_BYTES:
+            self.change_password_success = False
+            self.change_password_message = BT.error_password_too_long(self.language)
             return
 
         with rx.session() as session:
