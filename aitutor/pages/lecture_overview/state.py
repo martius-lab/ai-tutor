@@ -11,7 +11,14 @@ from aitutor import routes
 from aitutor.auth.protection import state_require_lecture_role
 from aitutor.auth.state import SessionState
 from aitutor.global_vars import TIME_ZONE
-from aitutor.models import Exercise, ExerciseResult, Lecture, LectureRole
+from aitutor.models import (
+    BetaExercise,
+    BetaExerciseResult,
+    Exercise,
+    ExerciseResult,
+    Lecture,
+    LectureRole,
+)
 from aitutor.utilities.exercises import (
     ExerciseWithDeadline,
     ExerciseWithMaybeResult,
@@ -85,8 +92,9 @@ class LectureOverviewState(SessionState):
         if self.current_lecture_id is None:
             return []
 
+        now = datetime.now(ZoneInfo(TIME_ZONE))
         with rx.session() as session:
-            stmt = (
+            classic_stmt = (
                 # `Nullable` is just a type hint (can be null due to outer join)
                 select(Exercise, Nullable(ExerciseResult))
                 .join(
@@ -104,12 +112,35 @@ class LectureOverviewState(SessionState):
                     # the future
                     or_(
                         Exercise.deadline == None,
-                        col(Exercise.deadline) > datetime.now(ZoneInfo(TIME_ZONE)),
+                        col(Exercise.deadline) > now,
+                    ),
+                )
+            )
+            beta_stmt = (
+                select(BetaExercise, Nullable(BetaExerciseResult))
+                .join(
+                    BetaExerciseResult,
+                    and_(
+                        BetaExercise.id == BetaExerciseResult.beta_exercise_id,
+                        BetaExerciseResult.userinfo_id
+                        == self._authenticated_user_info.id,  # type: ignore
+                    ),
+                    isouter=True,
+                )
+                .where(
+                    BetaExercise.lecture_id == self.current_lecture_id,
+                    col(BetaExercise.is_hidden).is_(False),
+                    or_(
+                        BetaExercise.deadline == None,
+                        col(BetaExercise.deadline) > now.replace(tzinfo=None),
                     ),
                 )
             )
 
-            exercises_with_result = session.exec(stmt).all()
+            exercises_with_result: list[ExerciseWithMaybeResult] = [
+                *session.exec(classic_stmt).all(),
+                *session.exec(beta_stmt).all(),
+            ]
             return [
                 (exercise, result)
                 for exercise, result in exercises_with_result

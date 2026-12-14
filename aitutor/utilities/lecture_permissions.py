@@ -97,6 +97,24 @@ def user_may_view_lecture_submissions(
     ) in (LectureRole.TUTOR, LectureRole.OWNER)
 
 
+def user_may_view_lecture_hidden_exercises(
+    session: Session,
+    *,
+    user_id: int,
+    global_permissions: Collection[GlobalPermission],
+    lecture_id: int,
+) -> bool:
+    """Return whether a user may see hidden or not yet started exercises."""
+    # Everyone who reviews the submissions may already see the exercises before
+    # students do.
+    return user_may_view_lecture_submissions(
+        session,
+        user_id=user_id,
+        global_permissions=global_permissions,
+        lecture_id=lecture_id,
+    )
+
+
 def user_may_manage_lecture_exercises(
     session: Session,
     *,
