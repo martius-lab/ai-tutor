@@ -3,7 +3,7 @@
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import IntEnum, StrEnum
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -106,6 +106,9 @@ class Lecture(SQLModel, table=True):
     lecture_information_text: str = Field(nullable=False, default="")
     check_conversation_prompt: str = Field(nullable=False, default="")
     default_prompt_id: Optional[int] = Field(default=None)
+    semester_id: Optional[int] = Field(
+        default=None, foreign_key="semester.id", index=True
+    )
 
     # ORM relationships
     user_links: list[LinkUserLecture] = Relationship(
@@ -117,6 +120,7 @@ class Lecture(SQLModel, table=True):
     tags: list[Tag] = Relationship(
         back_populates="lecture", sa_relationship_kwargs={"passive_deletes": True}
     )
+    semester: Optional[Semester] = Relationship(back_populates="lectures")
 
 
 class LinkUserLecture(SQLModel, table=True):
@@ -560,3 +564,29 @@ class VerificationToken(SQLModel, table=True):
         return datetime.now(ZoneInfo(TIME_ZONE)) > self.expires_at.astimezone(
             ZoneInfo(TIME_ZONE)
         )
+
+
+class Semester(SQLModel, table=True):
+    """
+    A semester (e.g. "WS 2026/27") that lectures belong to.
+
+    Attributes:
+        id: Primary key of the semester.
+        name: Name of the semester (e.g. "WS 2026/27").
+        start_date: Start date of the semester.
+        end_date: End date of the semester.
+    """
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(nullable=False, unique=True)
+    start_date: date = Field(nullable=False)
+    end_date: date = Field(nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("start_date < end_date", name="start_before_end"),
+    )
+
+    # ORM relationships
+    lectures: list[Lecture] = Relationship(
+        back_populates="semester", sa_relationship_kwargs={"passive_deletes": "all"}
+    )
